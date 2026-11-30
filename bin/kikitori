@@ -1,10 +1,14 @@
 #!/bin/zsh
 # Start the study player server (if it isn't running) and open it in the browser.
+# KIKITORI_PORT=8197 bin/kikitori runs a second copy next to the app (handy when working on the code).
 cd "${0:A:h}/.."
-PORT=8097
-if ! curl -s -o /dev/null "http://localhost:$PORT/api/episodes"; then
+PORT=${KIKITORI_PORT:-8097}
+# uv wherever its installers put it (an app started from the Dock doesn't get your shell's PATH)
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/.cargo/bin"
+command -v uv >/dev/null || { echo "uv isn't installed: see https://docs.astral.sh/uv/" >&2; exit 1; }
+if ! curl -s -o /dev/null "http://localhost:$PORT/api/ping"; then
   mkdir -p logs
-  nohup /opt/homebrew/bin/uv run python -m kikitori.server --port $PORT >> logs/server.log 2>&1 &
-  for i in {1..40}; do curl -s -o /dev/null "http://localhost:$PORT/api/episodes" && break; sleep 0.25; done
+  nohup uv run python -m kikitori.server --port $PORT >> logs/server.log 2>&1 &
+  for i in {1..40}; do curl -s -o /dev/null "http://localhost:$PORT/api/ping" && break; sleep 0.25; done
 fi
 open "http://localhost:$PORT/${1:+#$1}"

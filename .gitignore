@@ -13,3 +13,5 @@ app/build/
 data/progress.json
 # speaker voice samples learned from your own episodes
 data/voices/
+demo/
+.pytest_cache/

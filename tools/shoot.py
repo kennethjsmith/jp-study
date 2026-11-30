@@ -1,6 +1,6 @@
 """Screenshot the player at given times (real Chrome, so HEVC plays). For checking karaoke timing.
 
-usage: uv run python tools/shoot.py <episode-id> <out-dir> <t1> [t2 ...] [--hover WORD_INDEX] [--opts json]
+usage: uv run python tools/shoot.py <episode-id> <out-dir> <t1> [t2 ...] [--hover WORD_INDEX] [--opts json] [--port 8097]
 """
 import argparse
 import json
@@ -15,6 +15,7 @@ ap.add_argument("times", nargs="+", type=float)
 ap.add_argument("--hover", type=int, default=None, help="pause and hover word #N of the line")
 ap.add_argument("--opts", default="{}")
 ap.add_argument("--size", default="1600x900")
+ap.add_argument("--port", type=int, default=8097, help="port of the running Kikitori server")
 a = ap.parse_args()
 a.out.mkdir(parents=True, exist_ok=True)
 W, H = map(int, a.size.split("x"))
@@ -23,7 +24,7 @@ with sync_playwright() as p:
     b = p.chromium.launch(channel="chrome", headless=True, args=["--autoplay-policy=no-user-gesture-required"])
     pg = b.new_page(viewport={"width": W, "height": H})
     pg.add_init_script(f"localStorage.setItem('opts', JSON.stringify(Object.assign({{english:'always'}}, {a.opts})))")
-    pg.goto(f"http://localhost:8097/#{a.ep}")
+    pg.goto(f"http://localhost:{a.port}/#/play/{a.ep}")
     pg.wait_for_function("document.querySelector('#video').readyState >= 2", timeout=30000)
     info = pg.evaluate("({w: video.videoWidth, h: video.videoHeight, err: video.error && video.error.code})")
     print("video", info)

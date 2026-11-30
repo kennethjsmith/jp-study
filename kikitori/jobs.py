@@ -17,6 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 QUEUE = ROOT / "data" / "queue.json"
+LOGS = ROOT / "logs"
 LMS = shutil.which("lms") or str(Path.home() / ".lmstudio" / "bin" / "lms")
 
 # pipeline log line -> (stage label, progress when it starts)
@@ -118,7 +119,8 @@ class Queue:
         cmd = [sys.executable, "-u", "-m", "kikitori.pipeline", job["path"]]
         if job.get("item_id"):
             cmd += ["--jellyfin-id", job["item_id"]]
-        log = open(ROOT / "logs" / "queue.log", "a")
+        LOGS.mkdir(parents=True, exist_ok=True)  # not in git: a fresh clone doesn't have it yet
+        log = open(LOGS / "queue.log", "a")
         log.write(f"\n=== {time.ctime()} {job['path']}\n")
         try:
             self.proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -128,7 +130,7 @@ class Queue:
                 tail = (tail + [line.strip()])[-15:]
                 low = line.lower()
                 for key, label, pct in STAGES:
-                    if key in low:
+                    if key.lower() in low:
                         with self.lock:
                             job.update(stage=label, progress=pct)
             rc = self.proc.wait()

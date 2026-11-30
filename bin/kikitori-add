@@ -1,13 +1,16 @@
 #!/bin/zsh
 # Make study tracks for episodes:  kikitori-add "/path/to/Show - S01E03 - Title.mkv" [...]
 # Loads the local Qwen model for transcription fixes if LM Studio has it, and unloads it after.
+# Without LM Studio the fix step is skipped and everything else still runs.
 cd "${0:A:h}/.."
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.lmstudio/bin"
+command -v uv >/dev/null || { echo "uv isn't installed: see https://docs.astral.sh/uv/" >&2; exit 1; }
 loaded=0
 if command -v lms >/dev/null && ! curl -s localhost:1234/v1/models | grep -q '"qwen"'; then
   lms server start >/dev/null 2>&1
   lms load qwen3.6-35b-a3b-mlx --identifier qwen -y >/dev/null 2>&1 && loaded=1
 fi
-/opt/homebrew/bin/uv run python -m kikitori.pipeline "$@"
+uv run python -m kikitori.pipeline "$@"
 rc=$?
 [[ $loaded == 1 ]] && lms unload qwen >/dev/null 2>&1
 exit $rc

@@ -31,8 +31,10 @@ func startServer() {
     try? FileManager.default.createDirectory(atPath: logDir, withIntermediateDirectories: true)
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-    // nohup + & so the server outlives the app (processing jobs keep going)
-    p.arguments = ["-c", "cd '\(dir)' && nohup /opt/homebrew/bin/uv run python -m kikitori.server --port \(port) >> logs/server.log 2>&1 &"]
+    // nohup + & so the server outlives the app (processing jobs keep going). Apps don't get your shell's
+    // PATH, so look for uv where its installers put it (Homebrew, the uv installer, cargo).
+    let path = "$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/.cargo/bin"
+    p.arguments = ["-c", "cd '\(dir)' && export PATH=\"\(path)\" && nohup uv run python -m kikitori.server --port \(port) >> logs/server.log 2>&1 &"]
     try? p.run()
     p.waitUntilExit()
 }
