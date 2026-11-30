@@ -1,0 +1,354 @@
+"use strict";
+const $ = (s) => document.querySelector(s);
+const video = $("#video"), stage = $("#stage"), player = $("#player"), jpEl = $("#jp"), enEl = $("#en"),
+  romEl = $("#romaji"), popup = $("#popup"), overlay = $("#overlay");
+
+// ------------------------------------------------------------------ settings (per browser)
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+const opts = Object.assign({ furigana: true, romaji: false, english: "always", lineStop: false, hoverPause: true, speed: 1 },
+  store.get("opts", {}));
+const ENGLISH_MODES = ["always", "paused", "off"];
+const ENGLISH_LABEL = { always: "English", paused: "English: on pause", off: "English: off" };
+
+function applyOpts() {
+  player.classList.toggle("furigana", opts.furigana);
+  player.classList.toggle("romaji", opts.romaji);
+  player.classList.toggle("en-off", opts.english === "off");
+  player.classList.toggle("en-paused", opts.english === "paused");
+  document.querySelectorAll(".tog").forEach((b) => {
+    const k = b.dataset.opt;
+    b.classList.toggle("on", k === "english" ? opts.english !== "off" : !!opts[k]);
+    if (k === "english") b.textContent = ENGLISH_LABEL[opts.english];
+  });
+  video.playbackRate = opts.speed;
+  $("#speed").textContent = `${opts.speed}×`;
+  store.set("opts", opts);
+}
+
+function toggle(k) {
+  if (k === "english") opts.english = ENGLISH_MODES[(ENGLISH_MODES.indexOf(opts.english) + 1) % 3];
+  else opts[k] = !opts[k];
+  applyOpts();
+  const names = { furigana: "Furigana", romaji: "Romaji", lineStop: "Line by line", hoverPause: "Hover pauses" };
+  toast(k === "english" ? ENGLISH_LABEL[opts.english] : `${names[k]}: ${opts[k] ? "on" : "off"}`);
+}
+
+let toastTimer;
+function toast(msg) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.add("hidden"), 1300);
+}
+
+// ------------------------------------------------------------------ library
+const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+// Watch progress lives on the server (shared by the app and any browser).
+const progress = {
+  all: {},
+  async load() { try { this.all = await (await fetch("/api/progress")).json(); } catch { this.all = {}; } return this.all; },
+  get(id) { return this.all[id] || null; },
+  save(id, t, d) {
+    if (!id || !d) return;
+    this.all[id] = { t, d, at: Date.now() / 1000 };
+    fetch(`/api/progress/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ t, d }) }).catch(() => {});
+  },
+};
+
+// ------------------------------------------------------------------ episode
+let ep = null, lines = [], english = [], colors = {}, curLine = -1, stopAt = null, lineStopDone = -1, saveTimer;
+
+let playedSent = false;
+async function openEpisode(id) {
+  player.classList.remove("hidden");
+  ep = await (await fetch(`/api/episode/${id}`)).json();
+  playedSent = false;
+  await progress.load();
+  lines = ep.lines; english = ep.english || []; colors = ep.speakers || {};
+  $("#ep-title").textContent = `${ep.show} · ${ep.title}`;
+  document.title = `${ep.title} · Study Player`;
+  curLine = -1;
+  video.src = `/video/${id}`;
+  const pos = progress.get(id) || store.get(`pos:${id}`, null);
+  video.addEventListener("loadedmetadata", () => {
+    if (pos && pos.t > 5 && pos.t < video.duration - 10) video.currentTime = pos.t;
+    $("#dur").textContent = fmt(video.duration);
+    $("#seek-lines").innerHTML = lines.map((l) => `<i style="left:${(l.start / video.duration) * 100}%"></i>`).join("");
+    layout();
+  }, { once: true });
+  applyOpts();
+  clearInterval(saveTimer);
+  saveTimer = setInterval(() => {
+    if (!ep || video.paused) return;
+    progress.save(ep.id, video.currentTime, video.duration);
+    // finished (90%+): mark it watched in Jellyfin too
+    if (!playedSent && video.duration && video.currentTime / video.duration > 0.9) {
+      playedSent = true;
+      fetch(`/api/played/${ep.id}`, { method: "POST" }).catch(() => {});
+    }
+  }, 3000);
+}
+
+function closeEpisode() {
+  if (ep && video.duration) progress.save(ep.id, video.currentTime, video.duration);
+  player.classList.add("hidden");
+  video.pause();
+  video.removeAttribute("src");
+  video.load();
+  ep = null; lines = []; english = [];
+  hidePopup();
+}
+
+// The overlay matches the actual picture area (letterboxing excluded), so text scales with the video.
+function layout() {
+  const W = stage.clientWidth, H = stage.clientHeight;
+  const vw = video.videoWidth || 16, vh = video.videoHeight || 9;
+  const scale = Math.min(W / vw, H / vh);
+  const w = vw * scale, h = vh * scale;
+  Object.assign(overlay.style, { left: `${(W - w) / 2}px`, top: `${(H - h) / 2}px`, width: `${w}px`, height: `${h}px` });
+  document.documentElement.style.setProperty("--u", `${h / 100}px`);
+}
+window.addEventListener("resize", layout);
+document.addEventListener("fullscreenchange", () => setTimeout(layout, 50));
+
+// ------------------------------------------------------------------ subtitle rendering
+function lineAt(t) {
+  // last line that has started (with a small lead-in), as long as it's still on screen
+  let lo = 0, hi = lines.length - 1, idx = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (lines[m].start - 0.15 <= t) { idx = m; lo = m + 1; } else hi = m - 1; }
+  if (idx < 0) return -1;
+  const l = lines[idx], next = lines[idx + 1];
+  const linger = next ? Math.min(1.0, next.start - 0.15 - l.end) : 1.0;
+  return t <= l.end + Math.max(0.25, linger) ? idx : -1;
+}
+
+function rubyHTML(chunks) {
+  return chunks.map(([b, rt]) => (rt ? `<ruby>${esc(b)}<rt>${esc(rt)}</rt></ruby>` : esc(b))).join("");
+}
+
+function renderLine(i) {
+  curLine = i;
+  hidePopup();
+  if (i < 0) { jpEl.innerHTML = ""; romEl.innerHTML = ""; jpEl.className = ""; return; }
+  const l = lines[i];
+  const c = (l.spk && colors[l.spk]) || "#ffffff";
+  jpEl.className = l.song ? "song" : "";
+  jpEl.innerHTML = l.words.map((w, j) =>
+    `<span class="w${w.punct ? " punct" : ""}${w.gap ? " gap" : ""}" data-j="${j}" style="--c:${c}">${w.ruby ? rubyHTML(w.ruby) : esc(w.t)}</span>`
+  ).join("");
+  romEl.innerHTML = l.words.filter((w) => !w.punct).map((w) => `<span data-j="${l.words.indexOf(w)}">${esc(w.rom)}</span>`).join(" ");
+  jpEl.title = l.spk ? l.spk : "";
+}
+
+let lastEn = null;
+function renderEnglish(t) {
+  const act = english.filter((e) => e.start <= t && t <= e.end).map((e) => e.text);
+  const s = act.join(" / ");
+  if (s !== lastEn) { enEl.textContent = s; lastEn = s; }
+}
+
+function tick() {
+  requestAnimationFrame(tick);
+  if (!ep) return;
+  const t = video.currentTime;
+  if (stopAt !== null && t >= stopAt) { video.pause(); stopAt = null; }
+  const i = lineAt(t);
+  // line-by-line mode: pause at the end of each line (once)
+  if (opts.lineStop && !video.paused && curLine >= 0 && stopAt === null && lineStopDone !== curLine) {
+    const l = lines[curLine];
+    if (t >= l.end + 0.12) { lineStopDone = curLine; video.pause(); return; }
+  }
+  if (i !== curLine && !(video.paused && popupOpen())) renderLine(i);
+  if (curLine >= 0) {
+    const l = lines[curLine];
+    const spans = jpEl.children;
+    for (let j = 0; j < l.words.length; j++) {
+      const w = l.words[j], el = spans[j];
+      if (!el || w.punct) continue;
+      const said = t >= w.end, now = t >= w.start && t < w.end;
+      el.classList.toggle("said", said);
+      el.classList.toggle("now", now);
+      if (now) el.style.setProperty("--p", ((t - w.start) / (w.end - w.start)).toFixed(3));
+    }
+    if (opts.romaji) for (const r of romEl.children) {
+      const w = l.words[+r.dataset.j];
+      r.classList.toggle("now", t >= w.start && t < w.end);
+    }
+  }
+  renderEnglish(t);
+  $("#time").textContent = fmt(t);
+  $("#seek-fill").style.width = `${video.duration ? (t / video.duration) * 100 : 0}%`;
+}
+requestAnimationFrame(tick);
+
+// ------------------------------------------------------------------ word popup
+const popupOpen = () => !popup.classList.contains("hidden");
+let hoverEl = null;
+
+function hidePopup() {
+  popup.classList.add("hidden");
+  if (hoverEl) hoverEl.classList.remove("hover");
+  hoverEl = null;
+}
+
+const SRC_LABEL = { subs: "text from subtitles", "subs-only": "text from subtitles", speech: "heard by speech recognition" };
+
+function showPopup(el) {
+  const l = lines[curLine]; if (!l) return;
+  const w = l.words[+el.dataset.j]; if (!w || w.punct) return;
+  if (hoverEl) hoverEl.classList.remove("hover");
+  hoverEl = el; el.classList.add("hover");
+  const d = w.dict;
+  let h = `<div class="head"><span class="word">${w.ruby ? rubyHTML(w.ruby) : esc(w.t)}</span>
+    <span class="rom">${esc(w.rom || "")}</span><button class="play" data-j="${el.dataset.j}">▶ Hear it</button></div>`;
+  const conj = w.breakdown && w.breakdown.length > 1 && !(w.proper);
+  const head = d && d.head ? d.head : w.base;
+  const sub = [];
+  if (head && head !== w.t && (conj || /verb|adjective|auxiliary/.test(w.pos))) sub.push(`dictionary form <b>${esc(head)}</b>${d && d.kana && d.kana !== head ? ` (${esc(d.kana)})` : ""}`);
+  else if (d && d.head && d.head !== w.t) sub.push(`<b>${esc(d.head)}</b>${d.kana && d.kana !== d.head ? ` (${esc(d.kana)})` : ""}`);
+  if (w.pos) sub.push(esc(w.proper && !d ? "name" : w.pos));
+  if (sub.length) h += `<div class="base">${sub.join(" · ")}</div>`;
+  if (w.note) h += `<div class="note">${esc(w.note)}</div>`;
+  const grammarOnly = w.note && /particle|auxiliary/.test(w.pos || "") && !(w.breakdown && w.breakdown.length > 1);
+  if (d && d.senses && d.senses.length && !grammarOnly) {
+    h += "<ol>" + d.senses.map((s) => `<li>${s.pos && s.pos.length && s.pos[0] ? `<span class="pos">${esc(s.pos.filter(Boolean).join(", "))}</span>` : ""}${esc(s.gloss.join("; "))}</li>`).join("") + "</ol>";
+  } else if (w.proper) h += `<div class="proper">A name.</div>`;
+  else if (!w.note && !grammarOnly) h += `<div class="proper">Not in the dictionary (could be a name, a sound, or a transcription slip).</div>`;
+  if (w.breakdown && w.breakdown.length > 1) {
+    h += `<div class="parts">${w.breakdown.map(([t, b, p]) => `<b>${esc(t)}</b>${b && b !== t ? ` (${esc(b)})` : ""}${p ? ` <span>${esc(p)}</span>` : ""}`).join(" + ")}</div>`;
+  }
+  const q = encodeURIComponent((d && d.head) || w.base || w.t);
+  h += `<div class="foot"><a href="https://jisho.org/search/${q}" target="_blank" rel="noopener">Jisho ↗</a>
+    <span class="dim">${l.spk ? esc(l.spk) + " · " : ""}${fmt(l.start)} · ${SRC_LABEL[l.src] || SRC_LABEL.speech}</span></div>`;
+  popup.innerHTML = h;
+  popup.classList.remove("hidden");
+  // place above the word, inside the screen
+  const r = el.getBoundingClientRect(), pr = popup.getBoundingClientRect(), S = stage.getBoundingClientRect();
+  let x = r.left + r.width / 2 - pr.width / 2;
+  x = Math.max(16, Math.min(S.width - pr.width - 16, x));
+  let y = r.top - pr.height - 14;
+  if (y < 16) y = r.bottom + 14;
+  popup.style.left = `${x}px`; popup.style.top = `${y}px`;
+}
+
+function playWord(j) {
+  const w = lines[curLine] && lines[curLine].words[j]; if (!w) return;
+  video.currentTime = Math.max(0, w.start - 0.08);
+  stopAt = w.end + 0.12;
+  lineStopDone = curLine;
+  video.play();
+}
+
+let hoverPaused = false, leaveTimer = null;
+jpEl.addEventListener("mouseenter", () => {
+  clearTimeout(leaveTimer);
+  if (opts.hoverPause && !video.paused && stopAt === null) { video.pause(); hoverPaused = true; }
+});
+function maybeResume() {
+  clearTimeout(leaveTimer);
+  leaveTimer = setTimeout(() => {
+    if (jpEl.matches(":hover") || popup.matches(":hover")) return;
+    hidePopup();
+    if (hoverPaused && video.paused) video.play();
+    hoverPaused = false;
+  }, 250);
+}
+jpEl.addEventListener("mouseleave", maybeResume);
+popup.addEventListener("mouseleave", maybeResume);
+popup.addEventListener("mouseenter", () => clearTimeout(leaveTimer));
+jpEl.addEventListener("mouseover", (e) => {
+  const el = e.target.closest(".w");
+  if (el && video.paused && !el.classList.contains("punct")) showPopup(el);
+});
+jpEl.addEventListener("click", (e) => {
+  const el = e.target.closest(".w");
+  if (el && !el.classList.contains("punct")) { hoverPaused = false; playWord(+el.dataset.j); }
+});
+popup.addEventListener("click", (e) => {
+  const b = e.target.closest(".play");
+  if (b) { hoverPaused = false; playWord(+b.dataset.j); }
+});
+
+// ------------------------------------------------------------------ controls
+function seekLine(delta) {
+  const t = video.currentTime;
+  let i = curLine >= 0 ? curLine : lines.findIndex((l) => l.start > t) - (delta < 0 ? 1 : 0);
+  if (curLine < 0 && delta > 0) i -= 1;
+  i = Math.max(0, Math.min(lines.length - 1, i + delta));
+  jump(i);
+}
+function jump(i) {
+  stopAt = null; lineStopDone = -1;
+  video.currentTime = Math.max(0, lines[i].start - 0.1);
+  renderLine(i);
+}
+function replayLine() {
+  const i = curLine >= 0 ? curLine : lineAt(video.currentTime - 1);
+  if (i >= 0) { jump(i); video.play(); }
+}
+function togglePlay() { stopAt = null; hoverPaused = false; if (video.paused) { hidePopup(); video.play(); } else video.pause(); }
+function speed(d) {
+  const steps = [0.5, 0.6, 0.75, 0.85, 1, 1.25];
+  let k = steps.indexOf(opts.speed); if (k < 0) k = 4;
+  opts.speed = steps[Math.max(0, Math.min(steps.length - 1, k + d))];
+  applyOpts(); toast(`Speed ${opts.speed}×`);
+}
+function fullscreen() { if (document.fullscreenElement) document.exitFullscreen(); else stage.requestFullscreen(); }
+
+const PLAY_ICON = '<svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg>';
+const PAUSE_ICON = '<svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>';
+$("#play").innerHTML = PLAY_ICON;
+video.addEventListener("play", () => { player.classList.remove("paused"); $("#play").innerHTML = PAUSE_ICON; });
+video.addEventListener("pause", () => { player.classList.add("paused"); $("#play").innerHTML = PLAY_ICON; if (ep) progress.save(ep.id, video.currentTime, video.duration); });
+video.addEventListener("loadeddata", layout);
+$("#play").onclick = togglePlay;
+$("#prev-line").onclick = () => seekLine(-1);
+$("#next-line").onclick = () => seekLine(1);
+$("#replay-line").onclick = replayLine;
+$("#fs").onclick = fullscreen;
+const leavePlayer = () => { if (history.length > 1) history.back(); else location.hash = "#/"; };
+$("#back").onclick = leavePlayer;
+$("#speed").onclick = () => speed(opts.speed >= 1 ? -1 : 1);
+$("#help-btn").onclick = () => $("#help").classList.toggle("hidden");
+document.querySelectorAll(".tog").forEach((b) => b.addEventListener("click", () => toggle(b.dataset.opt)));
+$("#seek").addEventListener("click", (e) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  stopAt = null; video.currentTime = ((e.clientX - r.left) / r.width) * video.duration;
+});
+video.addEventListener("click", togglePlay);
+
+document.addEventListener("keydown", (e) => {
+  if (!ep || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (!$("#help").classList.contains("hidden")) { $("#help").classList.add("hidden"); e.preventDefault(); return; }
+  const k = e.key;
+  const map = {
+    " ": togglePlay, ArrowLeft: () => seekLine(-1), ArrowRight: () => seekLine(1), s: replayLine, ArrowDown: replayLine,
+    k: () => toggle("furigana"), r: () => toggle("romaji"), e: () => toggle("english"), p: () => toggle("lineStop"),
+    h: () => toggle("hoverPause"), "[": () => speed(-1), "]": () => speed(1), f: fullscreen,
+    "?": () => $("#help").classList.toggle("hidden"), Escape: () => { if (!document.fullscreenElement) leavePlayer(); },
+  };
+  const fn = map[k] || map[k.toLowerCase()];
+  if (fn) { e.preventDefault(); fn(); wake(); }
+});
+
+// hide controls + cursor while watching
+let idleTimer;
+function wake() {
+  stage.classList.remove("idle");
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => { if (!video.paused) stage.classList.add("idle"); }, 2500);
+}
+stage.addEventListener("mousemove", wake);
+video.addEventListener("pause", () => { stage.classList.remove("idle"); $("#subs").classList.add("raised"); });
+video.addEventListener("play", () => { wake(); $("#subs").classList.remove("raised"); });
+
+window.Player = { open: openEpisode, close: closeEpisode, isOpen: () => !!ep, progress };
+
+// buttons shouldn't keep keyboard focus (Space would press them again)
+document.querySelectorAll("#chrome button").forEach((b) => b.addEventListener("click", () => b.blur()));

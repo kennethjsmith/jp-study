@@ -1,0 +1,113 @@
+# Study Player
+
+Japanese karaoke subtitles for anime episodes, for learning Japanese. It turns an episode from your own
+library into a study track: every word timed to the audio, with readings, meanings and grammar notes.
+Plays in the browser (or a small Mac app); your Jellyfin server is left unchanged.
+
+- Each word lights up as it's said, in the speaker's color
+- Furigana over kanji; romaji line optional
+- Pause and hover any word: reading, romaji, dictionary meaning, dictionary form, grammar note, ▶ hear it again
+- English underneath: always / only when paused / off (for weaning off)
+- Line-by-line mode, replay line, slow down
+
+Bring your own episodes: nothing here includes or downloads video, audio or subtitles.
+
+## What you need
+- A Mac with Apple Silicon (speech recognition runs locally with MLX Whisper)
+- [uv](https://docs.astral.sh/uv/), `ffmpeg` (`brew install ffmpeg`), and the GitHub CLI `gh` for the dictionary download
+- [Jellyfin](https://jellyfin.org) with your shows, for the library view (the command line works without it)
+- Optional: [LM Studio](https://lmstudio.ai) with a local Qwen model, to fix mishearings (step 4 below)
+
+## Setup
+
+```sh
+uv sync
+tools/get-dictionary.sh          # JMdict (not in git)
+```
+
+Settings live outside the repo in `~/.config/jp-study/`:
+- `jellyfin.json`: written by the app's Settings page (Jellyfin's Dashboard → API Keys → paste the key)
+- `config.json` (optional): `{"video_cache": "/path/for/mp4s"}`, where browser-playable copies go
+  (default `~/Movies/Study Cache`)
+
+## App
+
+`app/build.sh` builds **Study Player.app** (a native window around the local server, with its own icon),
+installs it to `~/Applications`, and adds it to the Dock. The app starts the server if needed; the server
+keeps running after the app quits so queued episodes keep processing.
+
+The library comes from Jellyfin. Shows and movies with Japanese audio are listed; **Make study track**
+queues an episode (`jp_study/jobs.py`, progress in the Queue page, log in `logs/queue.log`). Watch progress
+is kept in `data/progress.json`; finishing an episode marks it played in Jellyfin.
+
+The server listens only on this Mac (port 8097) and answers only its own pages, so other websites can't
+send it requests.
+
+## Command line
+
+```sh
+bin/study-player                 # start the server (if needed) and open http://localhost:8097
+bin/study-add "/path/to/Show Name - S01E03 - Episode Title.mkv"
+```
+
+Episode files are expected to be named like `Show - S01E03 - Title.mkv` (or `Show - S01E03.mkv`), movies
+like `Title (2004).mkv`.
+
+Keys: Space play/pause · ←/→ previous/next line · S replay line · P line by line · K furigana ·
+R romaji · E English mode · H hover pauses · [ ] speed · F fullscreen · ? help.
+
+## Pipeline (`jp_study/pipeline.py`)
+
+Each stage is cached in `work/<episode-id>/`; `--redo audio,whisper,correct,speakers` forces one.
+
+1. **Audio**: the Japanese track → `demucs` separates voices from music/effects (`vocals.wav`, 16 kHz).
+2. **Transcribe**: Whisper large-v3 (MLX) on the vocals, prompted with character names from `data/names.json`.
+3. **Japanese subtitles as reference** (`jp_study/reference.py`, when the file has a Japanese text track
+   or a `.ja.srt` sidecar): each stretch of speech is compared with the overlapping subtitle lines by
+   `-log P(text | audio)` for both versions. Subtitle text wins unless it clearly doesn't match the sounds
+   (condensed/paraphrased lines); same-sound kanji differences always go to the subtitle; lines speech
+   recognition missed are added; （名前） speaker tags become voice samples. Signs (fully quoted lines) are
+   skipped. Report: `work/<id>/reference.json` (`fixed`, `rejected`, `added`). On one test episode: 719 lines
+   from subtitles, 230 of them with words that differ from what was heard, 6 kept as heard, 69 added.
+   The popup says where a line's text came from.
+4. **Correct** (only lines without a subtitle match): local Qwen (LM Studio) suggests fixes for mishearings using the English CC as context.
+   Every suggestion is checked against the audio (`verify_corrections`): `-log P(text | audio)` from the
+   MMS acoustic model on the same clip. Kept: same-sound kanji fixes (身→実), known-name fixes that sound
+   close, and anything that fits the audio at least as well. LLM paraphrases score far worse and are dropped.
+   Log of every suggestion: `work/<id>/corrections.json`. Skipped if LM Studio isn't running.
+5. **Words**: MeCab/UniDic (fugashi) splits lines; conjugations are kept together (食べています = one word
+   from 食べる). Readings → furigana, romaji (cutlet), JMdict meanings, hand-written grammar notes
+   for particles/endings (`data/grammar.json`).
+6. **Timing**: torchaudio MMS forced alignment of each line's romanized reading against the vocals
+   (more accurate than Whisper's word times; falls back to Whisper's when the match is poor).
+7. **Speakers**: the English CC names speakers only sometimes (`[LUFFY]`). Those lines become voice
+   samples (ECAPA embeddings) in `data/voices/<show>.json` (yours, not in git), which grows with every
+   episode; other lines are matched by voice and colored only when confident. Colors: `data/characters.json`.
+8. **Video**: remuxed (no re-encode) to MP4 with the Japanese audio in `<video_cache>/<show>/` so the
+   browser can play it.
+
+Output: `library/<episode-id>.json`, served by `jp_study/server.py`.
+
+Per-show data you can extend: `data/names.json` (English → Japanese character names, used as hints for
+transcription) and `data/characters.json` (speaker colors). Both have a couple of shows as examples.
+
+## Checking quality
+
+```sh
+uv run python tools/check_timing.py <episode-id> --n 50          # do highlights match the audio?
+uv run python tools/shoot.py <episode-id> /tmp/shots 52.5 97.8 [--hover 3]   # screenshots via Chrome
+```
+
+`check_timing` transcribes the vocal track up to each sampled word's highlight start and end. The word
+should be audible by the end, and not before the start. On a test episode: 100% not early, 88% fully
+audible by the end (misses are mostly transcription slips).
+
+## Contributing
+Ideas and fixes are welcome: open an issue first for anything big. Run the app and check a processed episode
+with `tools/check_timing.py` before and after a pipeline change, since timing is the easiest thing to break.
+
+## License and credits
+Code: MIT, see [LICENSE](LICENSE).
+Dictionary: [JMdict](https://www.edrdg.org/jmdict/j_jmdict.html) by the Electronic Dictionary Research and
+Development Group, CC BY-SA 4.0, via [jmdict-simplified](https://github.com/scriptin/jmdict-simplified);
+downloaded by `tools/get-dictionary.sh`, not included here.

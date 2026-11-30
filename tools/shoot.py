@@ -1,0 +1,48 @@
+"""Screenshot the player at given times (real Chrome, so HEVC plays). For checking karaoke timing.
+
+usage: uv run python tools/shoot.py <episode-id> <out-dir> <t1> [t2 ...] [--hover WORD_INDEX] [--opts json]
+"""
+import argparse
+import json
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+ap = argparse.ArgumentParser()
+ap.add_argument("ep")
+ap.add_argument("out", type=Path)
+ap.add_argument("times", nargs="+", type=float)
+ap.add_argument("--hover", type=int, default=None, help="pause and hover word #N of the line")
+ap.add_argument("--opts", default="{}")
+ap.add_argument("--size", default="1600x900")
+a = ap.parse_args()
+a.out.mkdir(parents=True, exist_ok=True)
+W, H = map(int, a.size.split("x"))
+
+with sync_playwright() as p:
+    b = p.chromium.launch(channel="chrome", headless=True, args=["--autoplay-policy=no-user-gesture-required"])
+    pg = b.new_page(viewport={"width": W, "height": H})
+    pg.add_init_script(f"localStorage.setItem('opts', JSON.stringify(Object.assign({{english:'always'}}, {a.opts})))")
+    pg.goto(f"http://localhost:8097/#{a.ep}")
+    pg.wait_for_function("document.querySelector('#video').readyState >= 2", timeout=30000)
+    info = pg.evaluate("({w: video.videoWidth, h: video.videoHeight, err: video.error && video.error.code})")
+    print("video", info)
+    for t in a.times:
+        pg.evaluate(f"""() => new Promise(r => {{ video.pause(); video.currentTime = {t};
+            video.addEventListener('seeked', () => setTimeout(r, 250), {{once: true}}); }})""")
+        pg.mouse.move(W - 5, H // 2)
+        if a.hover is not None:
+            pg.evaluate("document.querySelector('#stage').classList.remove('idle')")
+            el = pg.locator(f"#jp .w[data-j='{a.hover}']")
+            el.hover()
+            pg.wait_for_timeout(200)
+        else:
+            pg.evaluate("document.querySelector('#stage').classList.add('idle')")
+            pg.wait_for_timeout(120)
+        state = pg.evaluate("""() => [...document.querySelectorAll('#jp .w')].map(e =>
+            (e.classList.contains('now') ? '[' : '') + e.textContent.replace(/\\s/g,'') + (e.classList.contains('now') ? ']' : '') +
+            (e.classList.contains('said') ? '✓' : '')).join(' ')""")
+        f = a.out / f"t{t:08.2f}.png"
+        pg.screenshot(path=str(f))
+        print(f"{t:8.2f} {state} -> {f}")
+    b.close()

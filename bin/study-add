@@ -1,0 +1,13 @@
+#!/bin/zsh
+# Make study tracks for episodes:  study-add "/path/to/Show - S01E03 - Title.mkv" [...]
+# Loads the local Qwen model for transcription fixes if LM Studio has it, and unloads it after.
+cd "${0:A:h}/.."
+loaded=0
+if command -v lms >/dev/null && ! curl -s localhost:1234/v1/models | grep -q '"qwen"'; then
+  lms server start >/dev/null 2>&1
+  lms load qwen3.6-35b-a3b-mlx --identifier qwen -y >/dev/null 2>&1 && loaded=1
+fi
+/opt/homebrew/bin/uv run python -m jp_study.pipeline "$@"
+rc=$?
+[[ $loaded == 1 ]] && lms unload qwen >/dev/null 2>&1
+exit $rc

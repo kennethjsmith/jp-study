@@ -1,0 +1,418 @@
+"""Local server for the Study Player app: library (via Jellyfin), processing queue, study tracks, video.
+
+HTTP Range support so video seeking works.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import mimetypes
+import re
+import threading
+import urllib.error
+import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from . import jellyfin
+from .jobs import Queue
+
+ROOT = Path(__file__).resolve().parent.parent
+WEB = ROOT / "web"
+LIBRARY = ROOT / "library"
+IMG_CACHE = ROOT / "data" / "cache" / "images"
+
+QUEUE: Queue | None = None
+LOCAL_HOSTS = ("localhost", "127.0.0.1")
+PROGRESS = ROOT / "data" / "progress.json"
+_progress_lock = threading.Lock()
+
+
+def load_progress() -> dict:
+    try:
+        return json.load(open(PROGRESS))
+    except Exception:
+        return {}
+
+
+def save_progress(sid: str, t: float, d: float):
+    import time
+    with _progress_lock:
+        allp = load_progress()
+        allp[sid] = {"t": round(t, 1), "d": round(d, 1), "at": round(time.time())}
+        PROGRESS.write_text(json.dumps(allp))
+
+
+# ------------------------------------------------------------------ study tracks on disk
+
+_study = {"stamp": None, "items": []}
+_study_lock = threading.Lock()
+
+
+def study_items() -> list[dict]:
+    """Head info of every processed study track (cached by file mtimes)."""
+    files = sorted(LIBRARY.glob("*.json"))
+    stamp = tuple((p.name, p.stat().st_mtime) for p in files)
+    with _study_lock:
+        if _study["stamp"] == stamp:
+            return _study["items"]
+        out = []
+        for p in files:
+            try:
+                with open(p, encoding="utf-8") as f:
+                    d = json.load(f)
+            except Exception:
+                continue
+            out.append({k: d.get(k) for k in ("id", "show", "title", "season", "episode", "kind", "year",
+                                                "generated", "jellyfin_id", "source")}
+                       | {"lines": len(d.get("lines", [])), "available": Path(d.get("video", "")).exists()})
+        out.sort(key=lambda e: (e["show"] or "", e["season"] or 0, e["episode"] or 0))
+        _study.update(stamp=stamp, items=out)
+        return out
+
+
+def study_by_path() -> dict:
+    return {s["source"]: s for s in study_items() if s.get("source")}
+
+
+def study_by_jf() -> dict:
+    return {s["jellyfin_id"]: s for s in study_items() if s.get("jellyfin_id")}
+
+
+def link_study(item_id: str, path: str):
+    """Remember which Jellyfin item a study track belongs to (for artwork + watched sync)."""
+    s = study_by_path().get(path)
+    if not s or s.get("jellyfin_id") == item_id:
+        return
+    p = LIBRARY / f"{s['id']}.json"
+    d = json.load(open(p, encoding="utf-8"))
+    d["jellyfin_id"] = item_id
+    json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
+
+
+# ------------------------------------------------------------------ library views
+
+def _img(item, kind):
+    tags = item.get("ImageTags", {})
+    if kind in tags:
+        return f"/img/{item['Id']}/{kind}?t={tags[kind][:8]}"
+    if kind == "Backdrop" and item.get("BackdropImageTags"):
+        return f"/img/{item['Id']}/Backdrop?t={item['BackdropImageTags'][0][:8]}"
+    if kind == "Thumb" and item.get("ParentThumbItemId"):
+        return f"/img/{item['ParentThumbItemId']}/Thumb"
+    return None
+
+
+def _jp(streams):
+    return jellyfin._japanese_audio(streams or [])
+
+
+def show_key(name: str) -> str:
+    """'Steel Ball Run: JoJo's…' (Jellyfin) and 'Steel Ball Run - JoJo's…' (file name) -> same key."""
+    name = re.sub(r"\s*\(\d{4}\)$", "", name or "")
+    return re.sub(r"[^0-9a-z]+", "", name.lower())
+
+
+def with_played(items: list[dict]) -> list[dict]:
+    """Add Jellyfin's watched flag to study tracks that are linked to Jellyfin items."""
+    ids = [s["jellyfin_id"] for s in items if s.get("jellyfin_id")]
+    if not ids:
+        return items
+    try:
+        res = jellyfin.client().items(ttl=20, Ids=",".join(ids), EnableUserData="true")["Items"]
+    except Exception:
+        return items
+    played = {r["Id"]: r.get("UserData", {}).get("Played", False) for r in res}
+    return [s | {"played": played.get(s.get("jellyfin_id"), False)} for s in items]
+
+
+def library() -> dict:
+    c = jellyfin.client()
+    items = c.shows_and_movies()
+    with ThreadPoolExecutor(8) as ex:
+        flags = list(ex.map(c.has_japanese, items))
+    ready_by_show = {}
+    for s in study_items():
+        k = show_key(s["show"])
+        ready_by_show[k] = ready_by_show.get(k, 0) + 1
+    # link already-processed tracks to their Jellyfin episodes (artwork, watched sync)
+    unlinked = {s["show"] for s in study_items() if not s.get("jellyfin_id") and s.get("source")}
+    for it in items:
+        if it["Type"] == "Series" and show_key(it["Name"]) in {show_key(u) for u in unlinked}:
+            by_path = study_by_path()
+            for e in c.episodes(it["Id"]):
+                if e.get("Path") in by_path:
+                    link_study(e["Id"], e["Path"])
+        elif it["Type"] == "Movie" and it.get("Path") in study_by_path():
+            link_study(it["Id"], it["Path"])
+    out = []
+    for it, jp in zip(items, flags):
+        if not jp:
+            continue
+        name = show_key(it["Name"])
+        out.append({"id": it["Id"], "type": it["Type"], "name": it["Name"], "year": it.get("ProductionYear"),
+                    "overview": it.get("Overview", ""), "poster": _img(it, "Primary"),
+                    "backdrop": _img(it, "Backdrop"), "library": it.get("_library"),
+                    "ready": ready_by_show.get(name, 0),
+                    "played": it.get("UserData", {}).get("Played", False),
+                    "added": it.get("DateCreated")})
+    return {"items": out}
+
+
+def episode_view(ep, studies_path, studies_jf):
+    path = ep.get("Path") or ""
+    st = studies_jf.get(ep["Id"]) or studies_path.get(path)
+    if st and not st.get("jellyfin_id"):
+        threading.Thread(target=link_study, args=(ep["Id"], path), daemon=True).start()
+    job = QUEUE.status_for(path) if QUEUE else None
+    return {"id": ep["Id"], "index": ep.get("IndexNumber"), "season": ep.get("ParentIndexNumber"),
+            "name": ep.get("Name"), "overview": ep.get("Overview", ""),
+            "runtime": round((ep.get("RunTimeTicks") or 0) / 1e7), "thumb": _img(ep, "Primary"),
+            "played": ep.get("UserData", {}).get("Played", False), "jp": _jp(ep.get("MediaStreams")),
+            "path": path, "study": st["id"] if st and st.get("available") else None,
+            "job": job if job and job["status"] in ("queued", "running", "failed") else None}
+
+
+def show(item_id) -> dict:
+    c = jellyfin.client()
+    it = c.item(item_id)
+    sp, sj = study_by_path(), study_by_jf()
+    base = {"id": it["Id"], "type": it["Type"], "name": it["Name"], "year": it.get("ProductionYear"),
+            "overview": it.get("Overview", ""), "poster": _img(it, "Primary"), "backdrop": _img(it, "Backdrop")}
+    if it["Type"] == "Movie":
+        base["episodes"] = [episode_view(it, sp, sj)]
+        return base
+    eps = c.episodes(item_id)
+    seasons = {}
+    for e in eps:
+        key = e.get("SeasonId") or e.get("ParentIndexNumber")
+        s = seasons.setdefault(key, {"id": e.get("SeasonId"), "index": e.get("ParentIndexNumber") or 0,
+                                     "name": e.get("SeasonName") or f"Season {e.get('ParentIndexNumber')}",
+                                     "episodes": []})
+        s["episodes"].append(episode_view(e, sp, sj))
+    base["seasons"] = sorted(seasons.values(), key=lambda s: s["index"])
+    return base
+
+
+def image(item_id: str, kind: str, width: int):
+    IMG_CACHE.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha1(f"{item_id}/{kind}/{width}".encode()).hexdigest()
+    p = IMG_CACHE / key
+    if p.exists():
+        return p.read_bytes(), "image/jpeg"
+    data, ctype = jellyfin.client().image(item_id, kind, width)
+    p.write_bytes(data)
+    return data, ctype
+
+
+# ------------------------------------------------------------------ http
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, directory=str(WEB), **kw)
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def end_headers(self):
+        if not self.path.startswith("/img/"):
+            self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
+    def _local_only(self) -> bool:
+        """Answer only this app's own pages. Any website can make the browser send requests to localhost:
+        checking Host stops DNS rebinding, and checking Origin stops other sites' requests (a POST to
+        /api/settings could otherwise point Jellyfin, and the saved API key, at someone else's server)."""
+        port = str(self.server.server_address[1])
+        host, _, hport = (self.headers.get("Host") or "").rpartition(":")
+        origin = self.headers.get("Origin")
+        if host in LOCAL_HOSTS and hport == port and (origin is None or origin in {f"http://{h}:{port}" for h in LOCAL_HOSTS}):
+            return True
+        self.send_error(403)
+        return False
+
+    def _body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        return json.loads(self.rfile.read(n) or b"{}") if n else {}
+
+    def _api(self, fn, *args):
+        try:
+            return self._json(fn(*args))
+        except jellyfin.NotConfigured:
+            return self._json({"error": "jellyfin-not-configured"}, 409)
+        except urllib.error.HTTPError as e:
+            return self._json({"error": f"Jellyfin said {e.code}"}, 502)
+        except urllib.error.URLError as e:
+            return self._json({"error": f"Can't reach Jellyfin ({e.reason})"}, 502)
+
+    def do_GET(self):
+        if not self._local_only():
+            return
+        url = urllib.parse.urlparse(self.path)
+        path, qs = url.path, urllib.parse.parse_qs(url.query)
+        if path == "/api/ping":
+            return self._json({"ok": True})
+        if path == "/api/episodes":
+            return self._json(with_played(study_items()))
+        if path == "/api/settings":
+            cfg = jellyfin.load_config()
+            return self._json({"url": cfg.get("url", "http://localhost:8096"), "user": cfg.get("user", ""),
+                               "has_key": bool(cfg.get("api_key"))})
+        if path == "/api/library":
+            return self._api(library)
+        m = re.fullmatch(r"/api/show/([0-9a-f]+)", path)
+        if m:
+            return self._api(show, m[1])
+        if path == "/api/queue":
+            return self._json(QUEUE.snapshot())
+        if path == "/api/progress":
+            return self._json(load_progress())
+        m = re.fullmatch(r"/img/([0-9a-f]+)/(Primary|Backdrop|Thumb|Logo)", path)
+        if m:
+            try:
+                data, ctype = image(m[1], m[2], int(qs.get("w", ["600"])[0]))
+            except Exception:
+                return self.send_error(404)
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "max-age=604800")
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        m = re.fullmatch(r"/api/episode/([a-z0-9-]+)", path)
+        if m:
+            p = LIBRARY / f"{m[1]}.json"
+            return self._file(p, "application/json") if p.exists() else self.send_error(404)
+        m = re.fullmatch(r"/video/([a-z0-9-]+)", path)
+        if m:
+            p = LIBRARY / f"{m[1]}.json"
+            if not p.exists():
+                return self.send_error(404)
+            with open(p, encoding="utf-8") as f:
+                video = Path(json.load(f)["video"])
+            if not video.exists():
+                return self.send_error(404, "video drive not connected")
+            return self._file(video, "video/mp4")
+        if path.startswith("/api/"):
+            return self.send_error(404)
+        if "." not in path.rsplit("/", 1)[-1]:  # app routes -> index.html
+            self.path = "/index.html"
+        return super().do_GET()
+
+    def do_POST(self):
+        if not self._local_only():
+            return
+        path = urllib.parse.urlparse(self.path).path
+        body = self._body()
+        if path == "/api/settings":
+            cfg = jellyfin.load_config()
+            cfg["url"] = (body.get("url") or cfg.get("url") or "http://localhost:8096").rstrip("/")
+            if body.get("api_key"):
+                cfg["api_key"] = body["api_key"].strip()
+            if "user" in body:
+                cfg["user"] = body["user"].strip()
+            try:
+                info = jellyfin.Client(cfg).check()
+            except jellyfin.NotConfigured:
+                return self._json({"error": "Paste an API key"}, 400)
+            except Exception as e:
+                return self._json({"error": f"Couldn't connect: {e}"}, 400)
+            jellyfin.save_config(cfg)
+            return self._json({"ok": True, **info})
+        if path == "/api/queue":
+            ids = body.get("item_ids") or ([body["item_id"]] if body.get("item_id") else [])
+            added = []
+            for iid in ids:
+                try:
+                    it = jellyfin.client().item(iid)
+                except Exception as e:
+                    return self._json({"error": str(e)}, 502)
+                if not it.get("Path"):
+                    continue
+                title = it["Name"] if it["Type"] == "Movie" else \
+                    f"{it.get('SeriesName', '')} · S{it.get('ParentIndexNumber', 0):02d}E{it.get('IndexNumber', 0):02d} {it['Name']}"
+                added.append(QUEUE.add(it["Path"], title, iid, it.get("SeriesName") or it["Name"]))
+            return self._json({"added": added})
+        m = re.fullmatch(r"/api/progress/([a-z0-9-]+)", path)
+        if m:
+            save_progress(m[1], float(body.get("t", 0)), float(body.get("d", 0)))
+            return self._json({"ok": True})
+        if path == "/api/queue/clear":
+            QUEUE.clear_finished()
+            return self._json({"ok": True})
+        m = re.fullmatch(r"/api/played/([a-z0-9-]+)", path)
+        if m:
+            s = next((s for s in study_items() if s["id"] == m[1]), None)
+            if not s or not s.get("jellyfin_id"):
+                return self._json({"ok": False})
+            return self._api(lambda: (jellyfin.client().mark_played(s["jellyfin_id"]), {"ok": True})[1])
+        return self.send_error(404)
+
+    def do_DELETE(self):
+        if not self._local_only():
+            return
+        m = re.fullmatch(r"/api/queue/([0-9a-f]+)", urllib.parse.urlparse(self.path).path)
+        if m:
+            return self._json({"ok": QUEUE.remove(m[1])})
+        return self.send_error(404)
+
+    def _json(self, obj, code=200):
+        body = json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _file(self, p: Path, ctype: str):
+        size = p.stat().st_size
+        start, end = 0, size - 1
+        rng = self.headers.get("Range")
+        if rng:
+            m = re.match(r"bytes=(\d*)-(\d*)", rng)
+            if m:
+                if m[1]:
+                    start = int(m[1])
+                    end = int(m[2]) if m[2] else size - 1
+                else:
+                    start = size - int(m[2])
+            end = min(end, size - 1)
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        else:
+            self.send_response(200)
+        length = end - start + 1
+        self.send_header("Content-Type", ctype)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(length))
+        self.end_headers()
+        try:
+            with open(p, "rb") as f:
+                f.seek(start)
+                left = length
+                while left > 0:
+                    chunk = f.read(min(1 << 20, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+
+def main():
+    global QUEUE
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=8097)
+    a = ap.parse_args()
+    mimetypes.add_type("text/javascript", ".js")
+    QUEUE = Queue()
+    print(f"Study Player: http://localhost:{a.port}", flush=True)
+    ThreadingHTTPServer(("127.0.0.1", a.port), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

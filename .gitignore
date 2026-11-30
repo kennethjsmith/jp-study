@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+.DS_Store
+logs/
+work/
+library/
+data/jmdict-eng-*.json
+data/jmdict_index.pkl
+data/models/
+data/cache/
+data/queue.json
+app/build/
+data/progress.json
+# speaker voice samples learned from your own episodes
+data/voices/
