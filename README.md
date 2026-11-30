@@ -1,4 +1,6 @@
-# Study Player
+# Kikitori
+
+**聞き取り** (*kikitori*): listening comprehension.
 
 Japanese karaoke subtitles for anime episodes, for learning Japanese. It turns an episode from your own
 library into a study track: every word timed to the audio, with readings, meanings and grammar notes.
@@ -25,19 +27,19 @@ uv sync
 tools/get-dictionary.sh          # JMdict (not in git)
 ```
 
-Settings live outside the repo in `~/.config/jp-study/`:
+Settings live outside the repo in `~/.config/kikitori/`:
 - `jellyfin.json`: written by the app's Settings page (Jellyfin's Dashboard → API Keys → paste the key)
 - `config.json` (optional): `{"video_cache": "/path/for/mp4s"}`, where browser-playable copies go
-  (default `~/Movies/Study Cache`)
+  (default `~/Movies/Kikitori`)
 
 ## App
 
-`app/build.sh` builds **Study Player.app** (a native window around the local server, with its own icon),
+`app/build.sh` builds **Kikitori.app** (a native window around the local server, with its own icon),
 installs it to `~/Applications`, and adds it to the Dock. The app starts the server if needed; the server
 keeps running after the app quits so queued episodes keep processing.
 
 The library comes from Jellyfin. Shows and movies with Japanese audio are listed; **Make study track**
-queues an episode (`jp_study/jobs.py`, progress in the Queue page, log in `logs/queue.log`). Watch progress
+queues an episode (`kikitori/jobs.py`, progress in the Queue page, log in `logs/queue.log`). Watch progress
 is kept in `data/progress.json`; finishing an episode marks it played in Jellyfin.
 
 The server listens only on this Mac (port 8097) and answers only its own pages, so other websites can't
@@ -46,8 +48,8 @@ send it requests.
 ## Command line
 
 ```sh
-bin/study-player                 # start the server (if needed) and open http://localhost:8097
-bin/study-add "/path/to/Show Name - S01E03 - Episode Title.mkv"
+bin/kikitori                 # start the server (if needed) and open http://localhost:8097
+bin/kikitori-add "/path/to/Show Name - S01E03 - Episode Title.mkv"
 ```
 
 Episode files are expected to be named like `Show - S01E03 - Title.mkv` (or `Show - S01E03.mkv`), movies
@@ -56,13 +58,13 @@ like `Title (2004).mkv`.
 Keys: Space play/pause · ←/→ previous/next line · S replay line · P line by line · K furigana ·
 R romaji · E English mode · H hover pauses · [ ] speed · F fullscreen · ? help.
 
-## Pipeline (`jp_study/pipeline.py`)
+## Pipeline (`kikitori/pipeline.py`)
 
 Each stage is cached in `work/<episode-id>/`; `--redo audio,whisper,correct,speakers` forces one.
 
 1. **Audio**: the Japanese track → `demucs` separates voices from music/effects (`vocals.wav`, 16 kHz).
 2. **Transcribe**: Whisper large-v3 (MLX) on the vocals, prompted with character names from `data/names.json`.
-3. **Japanese subtitles as reference** (`jp_study/reference.py`, when the file has a Japanese text track
+3. **Japanese subtitles as reference** (`kikitori/reference.py`, when the file has a Japanese text track
    or a `.ja.srt` sidecar): each stretch of speech is compared with the overlapping subtitle lines by
    `-log P(text | audio)` for both versions. Subtitle text wins unless it clearly doesn't match the sounds
    (condensed/paraphrased lines); same-sound kanji differences always go to the subtitle; lines speech
@@ -86,7 +88,7 @@ Each stage is cached in `work/<episode-id>/`; `--redo audio,whisper,correct,spea
 8. **Video**: remuxed (no re-encode) to MP4 with the Japanese audio in `<video_cache>/<show>/` so the
    browser can play it.
 
-Output: `library/<episode-id>.json`, served by `jp_study/server.py`.
+Output: `library/<episode-id>.json`, served by `kikitori/server.py`.
 
 Per-show data you can extend: `data/names.json` (English → Japanese character names, used as hints for
 transcription) and `data/characters.json` (speaker colors). Both have a couple of shows as examples.

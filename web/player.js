@@ -72,7 +72,7 @@ async function openEpisode(id) {
   await progress.load();
   lines = ep.lines; english = ep.english || []; colors = ep.speakers || {};
   $("#ep-title").textContent = `${ep.show} · ${ep.title}`;
-  document.title = `${ep.title} · Study Player`;
+  document.title = `${ep.title} · Kikitori`;
   curLine = -1;
   video.src = `/video/${id}`;
   const pos = progress.get(id) || store.get(`pos:${id}`, null);

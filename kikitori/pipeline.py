@@ -16,16 +16,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 WORK = ROOT / "work"
 LIBRARY = ROOT / "library"
-CONFIG = Path.home() / ".config" / "jp-study" / "config.json"
+CONFIG = Path.home() / ".config" / "kikitori" / "config.json"
 
 
 def video_cache() -> Path:
-    """Where the browser-playable MP4s go: "video_cache" in ~/.config/jp-study/config.json, else ~/Movies/Study Cache."""
+    """Where the browser-playable MP4s go: "video_cache" in ~/.config/kikitori/config.json, else ~/Movies/Kikitori."""
     try:
         p = json.loads(CONFIG.read_text()).get("video_cache")
     except (OSError, ValueError):
         p = None
-    return Path(p).expanduser() if p else Path.home() / "Movies" / "Study Cache"
+    return Path(p).expanduser() if p else Path.home() / "Movies" / "Kikitori"
 
 
 MEDIA = video_cache()

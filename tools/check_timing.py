@@ -18,7 +18,7 @@ import soundfile as sf
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from jp_study.nlp import _tagger, hira  # noqa: E402
+from kikitori.nlp import _tagger, hira  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument("ep")

@@ -4,7 +4,7 @@ cd "${0:A:h}/.."
 PORT=8097
 if ! curl -s -o /dev/null "http://localhost:$PORT/api/episodes"; then
   mkdir -p logs
-  nohup /opt/homebrew/bin/uv run python -m jp_study.server --port $PORT >> logs/server.log 2>&1 &
+  nohup /opt/homebrew/bin/uv run python -m kikitori.server --port $PORT >> logs/server.log 2>&1 &
   for i in {1..40}; do curl -s -o /dev/null "http://localhost:$PORT/api/episodes" && break; sleep 0.25; done
 fi
 open "http://localhost:$PORT/${1:+#$1}"

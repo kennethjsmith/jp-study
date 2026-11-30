@@ -115,7 +115,7 @@ class Queue:
             job.update(status="running", stage="Starting", progress=1, started=time.time())
             self._save()
         self._load_llm()
-        cmd = [sys.executable, "-u", "-m", "jp_study.pipeline", job["path"]]
+        cmd = [sys.executable, "-u", "-m", "kikitori.pipeline", job["path"]]
         if job.get("item_id"):
             cmd += ["--jellyfin-id", job["item_id"]]
         log = open(ROOT / "logs" / "queue.log", "a")

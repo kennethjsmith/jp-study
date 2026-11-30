@@ -1,6 +1,6 @@
 """Read-mostly Jellyfin client: libraries, shows, episodes, artwork, watched state.
 
-Settings live outside the repo in ~/.config/jp-study/jellyfin.json: {"url", "api_key", "user"}.
+Settings live outside the repo in ~/.config/kikitori/jellyfin.json: {"url", "api_key", "user"}.
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-CONFIG = Path.home() / ".config" / "jp-study" / "jellyfin.json"
+CONFIG = Path.home() / ".config" / "kikitori" / "jellyfin.json"
 CACHE = Path(__file__).resolve().parent.parent / "data" / "cache"
 JAPANESE = {"jpn", "ja", "japanese"}
 
@@ -50,8 +50,8 @@ class Client:
     def _req(self, path, params=None, method="GET", raw=False, timeout=20):
         q = "?" + urllib.parse.urlencode(params, doseq=True) if params else ""
         req = urllib.request.Request(self.url + path + q, method=method,
-                                     headers={"Authorization": f'MediaBrowser Client="Study Player", Device="Mac", '
-                                                               f'DeviceId="study-player", Version="1.1", Token="{self.key}"'})
+                                     headers={"Authorization": f'MediaBrowser Client="Kikitori", Device="Mac", '
+                                                               f'DeviceId="kikitori", Version="1.1", Token="{self.key}"'})
         with urllib.request.urlopen(req, timeout=timeout) as r:
             data = r.read()
             if raw:

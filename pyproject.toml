@@ -1,5 +1,5 @@
 [project]
-name = "jp-study"
+name = "kikitori"
 version = "0.1.0"
 description = "Japanese karaoke subtitles + hover dictionary study player"
 authors = [

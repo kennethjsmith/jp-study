@@ -1,4 +1,4 @@
-// Study Player: a native window around the local study-player web app (http://localhost:8097).
+// Kikitori: a native window around the local Kikitori web app (http://localhost:8097).
 // Starts the server if it isn't running (the server keeps running after the app quits so
 // queued episodes keep processing).
 import Cocoa
@@ -9,7 +9,7 @@ let home = URL(string: "http://localhost:\(port)/")!
 
 func projectDir() -> String {
     if let p = Bundle.main.object(forInfoDictionaryKey: "StudyProjectDir") as? String { return p }
-    return NSHomeDirectory() + "/Documents/workspace/jp-study"
+    return NSHomeDirectory() + "/Documents/workspace/kikitori"
 }
 
 func serverUp() -> Bool {
@@ -32,7 +32,7 @@ func startServer() {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/bin/zsh")
     // nohup + & so the server outlives the app (processing jobs keep going)
-    p.arguments = ["-c", "cd '\(dir)' && nohup /opt/homebrew/bin/uv run python -m jp_study.server --port \(port) >> logs/server.log 2>&1 &"]
+    p.arguments = ["-c", "cd '\(dir)' && nohup /opt/homebrew/bin/uv run python -m kikitori.server --port \(port) >> logs/server.log 2>&1 &"]
     try? p.run()
     p.waitUntilExit()
 }
@@ -46,7 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         let cfg = WKWebViewConfiguration()
         cfg.mediaTypesRequiringUserActionForPlayback = []
         cfg.preferences.isElementFullscreenEnabled = true
-        cfg.applicationNameForUserAgent = "StudyPlayerApp/1.0"
+        cfg.applicationNameForUserAgent = "KikitoriApp/1.0"
         cfg.preferences.setValue(true, forKey: "developerExtrasEnabled")
         web = WKWebView(frame: .zero, configuration: cfg)
         web.navigationDelegate = self
@@ -56,14 +56,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
-        window.title = "Study Player"
+        window.title = "Kikitori"
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.backgroundColor = NSColor(red: 0.05, green: 0.06, blue: 0.08, alpha: 1)
         window.minSize = NSSize(width: 720, height: 480)
         window.contentView = web
         window.center()
-        window.setFrameAutosaveName("StudyPlayerMain")
+        window.setFrameAutosaveName("KikitoriMain")
         window.collectionBehavior = [.fullScreenPrimary]
         window.makeKeyAndOrderFront(nil)
 
@@ -108,10 +108,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         let main = NSMenu()
         let appItem = NSMenuItem(); main.addItem(appItem)
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "About Study Player", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "About Kikitori", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Hide Study Player", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        appMenu.addItem(withTitle: "Quit Study Player", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "Hide Kikitori", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "Quit Kikitori", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
 
         let editItem = NSMenuItem(); main.addItem(editItem)

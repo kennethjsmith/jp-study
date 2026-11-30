@@ -1,10 +1,10 @@
 #!/bin/zsh
-# Build "Study Player.app", install it to ~/Applications, and add it to the Dock (once).
+# Build "Kikitori.app", install it to ~/Applications, and add it to the Dock (once).
 set -e
 cd "${0:A:h}"
 PROJECT="${0:A:h:h}"
-OUT="build/Study Player.app"
-DEST="$HOME/Applications/Study Player.app"
+OUT="build/Kikitori.app"
+DEST="$HOME/Applications/Kikitori.app"
 
 rm -rf build && mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources"
 
@@ -17,16 +17,16 @@ for s in 16 32 128 256 512; do
 done
 iconutil -c icns $ICONSET -o "$OUT/Contents/Resources/AppIcon.icns"
 
-swiftc -O main.swift -o "$OUT/Contents/MacOS/StudyPlayer" -framework Cocoa -framework WebKit
+swiftc -O main.swift -o "$OUT/Contents/MacOS/Kikitori" -framework Cocoa -framework WebKit
 
 cat > "$OUT/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleName</key><string>Study Player</string>
-  <key>CFBundleDisplayName</key><string>Study Player</string>
+  <key>CFBundleName</key><string>Kikitori</string>
+  <key>CFBundleDisplayName</key><string>Kikitori</string>
   <key>CFBundleIdentifier</key><string>com.ken.studyplayer</string>
-  <key>CFBundleExecutable</key><string>StudyPlayer</string>
+  <key>CFBundleExecutable</key><string>Kikitori</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.1</string>
@@ -45,7 +45,7 @@ rm -rf "$DEST" && cp -R "$OUT" "$DEST"
 echo "installed: $DEST"
 
 # Dock (only if it isn't there yet)
-if ! defaults read com.apple.dock persistent-apps 2>/dev/null | grep -q "Study%20Player.app"; then
+if ! defaults read com.apple.dock persistent-apps 2>/dev/null | grep -q "Kikitori.app"; then
   defaults write com.apple.dock persistent-apps -array-add "<dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>file://${DEST// /%20}/</string><key>_CFURLStringType</key><integer>15</integer></dict></dict></dict>"
   killall Dock
   echo "added to Dock"

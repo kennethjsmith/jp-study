@@ -1,4 +1,4 @@
-"""Local server for the Study Player app: library (via Jellyfin), processing queue, study tracks, video.
+"""Local server for the Kikitori app: library (via Jellyfin), processing queue, study tracks, video.
 
 HTTP Range support so video seeking works.
 """
@@ -410,7 +410,7 @@ def main():
     a = ap.parse_args()
     mimetypes.add_type("text/javascript", ".js")
     QUEUE = Queue()
-    print(f"Study Player: http://localhost:{a.port}", flush=True)
+    print(f"Kikitori: http://localhost:{a.port}", flush=True)
     ThreadingHTTPServer(("127.0.0.1", a.port), Handler).serve_forever()
 
 

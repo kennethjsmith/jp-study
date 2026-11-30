@@ -212,8 +212,8 @@ async function settingsPage(token) {
       <label>User <span class="muted" style="font-weight:400">(whose watched status to show; blank = the admin)</span><input id="jf-user" value="${esc(s.user)}" spellcheck="false"></label>
       <div><button class="btn primary" id="jf-save">Save and test</button> <span id="jf-msg" class="msg"></span></div>
       <div class="note"><b>Making an API key</b><ol><li>Open Jellyfin (localhost:8096) → Dashboard → API Keys.</li>
-        <li>Press <b>+</b>, name it “Study Player”, copy the key, paste it above.</li></ol>
-        The key is stored only on this Mac (~/.config/jp-study/jellyfin.json).</div>
+        <li>Press <b>+</b>, name it “Kikitori”, copy the key, paste it above.</li></ol>
+        The key is stored only on this Mac (~/.config/kikitori/jellyfin.json).</div>
     </div></div>`;
   document.getElementById("jf-save").onclick = async () => {
     const msg = document.getElementById("jf-msg");
@@ -262,7 +262,7 @@ function route() {
   }
   if (Player.isOpen()) Player.close();
   document.body.classList.remove("playing");
-  document.title = "Study Player";
+  document.title = "Kikitori";
   document.querySelectorAll("#sidebar [data-nav]").forEach((a) =>
     a.classList.toggle("active", a.dataset.nav === (name === "show" ? (lib?.items.find((i) => i.id === arg)?.type === "Movie" ? "movies" : "shows") : name || "home")));
   view.scrollTop = 0;
