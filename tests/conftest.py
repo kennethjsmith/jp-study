@@ -32,11 +32,11 @@ JELLYFIN_CONFIG = Path.home() / ".config" / "kikitori" / "jellyfin.json"  # the 
 def pytest_collection_modifyitems(config, items):
     apple_gpu = sys.platform == "darwin" and platform.machine() == "arm64"
     for item in items:
-        if "ffmpeg" in item.keywords and not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+        if item.get_closest_marker("ffmpeg") and not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
             item.add_marker(pytest.mark.skip(reason="ffmpeg isn't installed"))
-        if "gpu" in item.keywords and not apple_gpu:
+        if item.get_closest_marker("gpu") and not apple_gpu:
             item.add_marker(pytest.mark.skip(reason="needs an Apple Silicon Mac"))
-        if "jellyfin" in item.keywords and not JELLYFIN_CONFIG.exists():
+        if item.get_closest_marker("jellyfin") and not JELLYFIN_CONFIG.exists():
             item.add_marker(pytest.mark.skip(reason="Jellyfin isn't set up (Settings page in the app)"))
 
 
