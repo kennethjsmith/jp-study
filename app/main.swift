@@ -32,7 +32,9 @@ func startServer() {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/bin/zsh")
     // nohup + & so the server outlives the app (processing jobs keep going)
-    p.arguments = ["-c", "cd '\(dir)' && nohup /opt/homebrew/bin/uv run python -m kikitori.server --port \(port) >> logs/server.log 2>&1 &"]
+    // the start and the exit status go in logs/server.log, so a server that fails to come up leaves a trace
+    let stamp = "$(date '+%Y-%m-%d %H:%M:%S')"
+    p.arguments = ["-c", "cd '\(dir)' && { echo \"\(stamp) [app] starting server\"; nohup /opt/homebrew/bin/uv run python -m kikitori.server --port \(port); rc=$?; echo \"\(stamp) [app] server stopped (exit $rc)\"; } >> logs/server.log 2>&1 &"]
     try? p.run()
     p.waitUntilExit()
 }
@@ -48,11 +50,14 @@ func logEvent(_ detail: String) {
     URLSession.shared.dataTask(with: req).resume()
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate,
+                         WKScriptMessageHandler {
     var window: NSWindow!
     var web: WKWebView!
     var minimizeAfterFullScreen = false
     var fullscreenObserver: NSKeyValueObservation?
+    var lastServerStart = Date.distantPast
+    var failedLoads = 0
 
     func applicationDidFinishLaunching(_ note: Notification) {
         buildMenu()
@@ -61,6 +66,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         cfg.preferences.isElementFullscreenEnabled = true
         cfg.applicationNameForUserAgent = "KikitoriApp/1.0"
         cfg.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        // the page asks for full screen through this (window.webkit.messageHandlers.kikitori)
+        cfg.userContentController.add(self, name: "kikitori")
         web = WKWebView(frame: .zero, configuration: cfg)
         web.navigationDelegate = self
         web.uiDelegate = self
@@ -94,13 +101,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             }
         }
 
+        showStatus("Starting Kikitori…")
+        connect()
+    }
+
+    // Load the app once the server answers, starting the server if it's down (again every 15s while it stays down).
+    func connect() {
         DispatchQueue.global().async {
             if !serverUp() {
-                startServer()
-                for _ in 0..<80 { if serverUp() { break }; Thread.sleep(forTimeInterval: 0.25) }
+                var start = false
+                DispatchQueue.main.sync {
+                    start = Date().timeIntervalSince(self.lastServerStart) > 15
+                    if start { self.lastServerStart = Date() }
+                }
+                if start { startServer() }
+                for _ in 0..<40 { if serverUp() { break }; Thread.sleep(forTimeInterval: 0.25) }
             }
             DispatchQueue.main.async { self.web.load(URLRequest(url: home)) }
         }
+    }
+
+    // Shown instead of an empty window while the server isn't answering.
+    func showStatus(_ text: String) {
+        web.loadHTMLString("<html><body style='margin:0;height:100vh;display:grid;place-items:center;" +
+            "background:#0d0f14;color:#9aa3b5;font:15px -apple-system,sans-serif;text-align:center'>\(text)</body></html>",
+            baseURL: nil)
+    }
+
+    // The page's full-screen button and F key use the window's own full screen in the app.
+    func userContentController(_ uc: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.body as? String == "toggleFullScreen" { window.toggleFullScreen(nil) }
+    }
+
+    func tellPageFullScreen() {
+        web.evaluateJavaScript("window.Player && Player.setAppFullscreen(\(window.styleMask.contains(.fullScreen)))")
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
@@ -122,10 +156,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         return nil
     }
 
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if webView.url?.host == "localhost" { failedLoads = 0; tellPageFullScreen() }
+    }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { retry() }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { retry() }
     func retry() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.web.load(URLRequest(url: home)) }
+        failedLoads += 1
+        if failedLoads == 6 {
+            showStatus("Can't reach the Kikitori server yet; still trying.<br><br>Details: logs/server.log in the project folder")
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.connect() }
     }
 
     // A crashed web content process leaves a blank, dead window: note it and reload.
@@ -158,8 +199,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.window.miniaturize(nil) }
     }
 
-    func windowDidEnterFullScreen(_ n: Notification) { logEvent("window full screen on") }
-    func windowDidExitFullScreen(_ n: Notification) { logEvent("window full screen off"); continueMinimize() }
+    func windowDidEnterFullScreen(_ n: Notification) { logEvent("window full screen on"); tellPageFullScreen() }
+    func windowDidExitFullScreen(_ n: Notification) {
+        logEvent("window full screen off"); tellPageFullScreen(); continueMinimize()
+    }
     func windowDidMiniaturize(_ n: Notification) { logEvent("minimized") }
     func windowDidDeminiaturize(_ n: Notification) { logEvent("restored from Dock") }
 

@@ -64,12 +64,24 @@ const progress = {
 // ------------------------------------------------------------------ episode
 let ep = null, lines = [], english = [], colors = {}, curLine = -1, stopAt = null, lineStopDone = -1, saveTimer;
 
+// ------------------------------------------------------------------ full screen
+// In the Mac app, full screen is the window's own (as with the green button): under WebKit's element
+// full screen there, clicks stopped reaching the controls. In a browser it's the usual element full screen.
+const nativeApp = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.kikitori;
+let appFullscreen = false;  // reported by the app
+const isFullscreen = () => !!document.fullscreenElement || appFullscreen;
+function fullscreen() {
+  if (nativeApp) nativeApp.postMessage("toggleFullScreen");
+  else if (document.fullscreenElement) document.exitFullscreen();
+  else stage.requestFullscreen();
+}
+
 // ------------------------------------------------------------------ event log
 // What happens in the player (keys, clicks, play/pause, full screen, video stalls, page freezes,
 // errors) goes to logs/server.log with the episode and video time, so odd behaviour can be traced.
 function logEvent(ev, detail = "") {
   const body = { at: Date.now(), ev, detail: String(detail), ep: ep && ep.id, t: ep ? video.currentTime : null,
-    fs: !!document.fullscreenElement };
+    fs: isFullscreen() };
   fetch("/api/log", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     keepalive: true }).catch(() => {});
 }
@@ -290,9 +302,20 @@ function playWord(j) {
   video.play();
 }
 
-let hoverPaused = false, leaveTimer = null;
-jpEl.addEventListener("mouseenter", () => {
+// Hover pause reacts only to the mouse moving. Pausing raises the subtitles (and can show the English line)
+// and playing lowers them, so with the pointer resting near them those shifts alone used to fire
+// enter/leave over and over: the video paused and resumed by itself about 3 times a second.
+let hoverPaused = false, leaveTimer = null, pointerX = null, pointerY = null;
+const pointerMoved = (e) => e.clientX !== pointerX || e.clientY !== pointerY;
+document.addEventListener("mousemove", (e) => {
+  const moved = pointerMoved(e);
+  pointerX = e.clientX; pointerY = e.clientY;
+  // a leave caused by the subtitles moving was ignored, so act on it once the mouse moves off them
+  if (moved && (hoverPaused || popupOpen()) && !jpEl.contains(e.target) && !popup.contains(e.target)) maybeResume();
+}, true);
+jpEl.addEventListener("mouseenter", (e) => {
   clearTimeout(leaveTimer);
+  if (!pointerMoved(e)) return;  // the line moved under a resting pointer
   if (opts.hoverPause && !video.paused && stopAt === null) { logEvent("hover pause"); video.pause(); hoverPaused = true; }
 });
 function maybeResume() {
@@ -304,8 +327,8 @@ function maybeResume() {
     hoverPaused = false;
   }, 250);
 }
-jpEl.addEventListener("mouseleave", maybeResume);
-popup.addEventListener("mouseleave", maybeResume);
+jpEl.addEventListener("mouseleave", (e) => { if (pointerMoved(e)) maybeResume(); });
+popup.addEventListener("mouseleave", (e) => { if (pointerMoved(e)) maybeResume(); });
 popup.addEventListener("mouseenter", () => clearTimeout(leaveTimer));
 jpEl.addEventListener("mouseover", (e) => {
   const el = e.target.closest(".w");
@@ -344,7 +367,6 @@ function speed(d) {
   opts.speed = steps[Math.max(0, Math.min(steps.length - 1, k + d))];
   applyOpts(); toast(`Speed ${opts.speed}×`);
 }
-function fullscreen() { if (document.fullscreenElement) document.exitFullscreen(); else stage.requestFullscreen(); }
 
 const PLAY_ICON = '<svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg>';
 const PAUSE_ICON = '<svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>';
@@ -377,7 +399,7 @@ document.addEventListener("keydown", (e) => {
     " ": togglePlay, ArrowLeft: () => seekLine(-1), ArrowRight: () => seekLine(1), s: replayLine, ArrowDown: replayLine,
     k: () => toggle("furigana"), r: () => toggle("romaji"), e: () => toggle("english"), p: () => toggle("lineStop"),
     h: () => toggle("hoverPause"), "[": () => speed(-1), "]": () => speed(1), f: fullscreen,
-    "?": () => $("#help").classList.toggle("hidden"), Escape: () => { if (!document.fullscreenElement) leavePlayer(); },
+    "?": () => $("#help").classList.toggle("hidden"), Escape: () => { if (appFullscreen) fullscreen(); else if (!document.fullscreenElement) leavePlayer(); },
   };
   const fn = map[k] || map[k.toLowerCase()];
   if (fn) { logEvent("key", k === " " ? "Space" : k); e.preventDefault(); fn(); wake(); }
@@ -394,7 +416,8 @@ stage.addEventListener("mousemove", wake);
 video.addEventListener("pause", () => { stage.classList.remove("idle"); $("#subs").classList.add("raised"); });
 video.addEventListener("play", () => { wake(); $("#subs").classList.remove("raised"); });
 
-window.Player = { open: openEpisode, close: closeEpisode, isOpen: () => !!ep, progress, log: logEvent };
+window.Player = { open: openEpisode, close: closeEpisode, isOpen: () => !!ep, progress, log: logEvent,
+  setAppFullscreen: (on) => { appFullscreen = on; } };
 
 // buttons shouldn't keep keyboard focus (Space would press them again)
 document.querySelectorAll("#chrome button").forEach((b) => b.addEventListener("click", () => {
