@@ -64,6 +64,48 @@ const progress = {
 // ------------------------------------------------------------------ episode
 let ep = null, lines = [], english = [], colors = {}, curLine = -1, stopAt = null, lineStopDone = -1, saveTimer;
 
+// ------------------------------------------------------------------ event log
+// What happens in the player (keys, clicks, play/pause, full screen, video stalls, page freezes,
+// errors) goes to logs/server.log with the episode and video time, so odd behaviour can be traced.
+function logEvent(ev, detail = "") {
+  const body = { at: Date.now(), ev, detail: String(detail), ep: ep && ep.id, t: ep ? video.currentTime : null,
+    fs: !!document.fullscreenElement };
+  fetch("/api/log", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    keepalive: true }).catch(() => {});
+}
+window.addEventListener("error", (e) => logEvent("page error", `${e.message} (${e.filename}:${e.lineno})`));
+window.addEventListener("unhandledrejection", (e) => logEvent("page error", e.reason && e.reason.message || e.reason));
+document.addEventListener("fullscreenchange", () => logEvent(document.fullscreenElement ? "full screen on" : "full screen off"));
+document.addEventListener("fullscreenerror", () => logEvent("full screen refused"));
+document.addEventListener("visibilitychange", () => { lastFrame = null; logEvent(`page ${document.visibilityState}`); });
+video.addEventListener("play", () => logEvent("play"));
+video.addEventListener("pause", () => logEvent("pause"));
+video.addEventListener("error", () => { if (ep && video.error) logEvent("video error", `${video.error.code} ${video.error.message || ""}`); });
+video.addEventListener("stalled", () => { if (ep) logEvent("video stalled", "data stopped arriving"); });
+// buffering: note waits that are long enough to notice
+let waitStart = null, waitTimer;
+video.addEventListener("waiting", () => {
+  waitStart = performance.now();
+  clearTimeout(waitTimer);
+  waitTimer = setTimeout(() => logEvent("buffering", "waiting 2s+ for video data"), 2000);
+});
+const endWait = (playing) => {
+  clearTimeout(waitTimer);
+  const s = waitStart === null ? 0 : (performance.now() - waitStart) / 1000;
+  if (playing && s > 0.5) logEvent("buffered", `video waited ${s.toFixed(1)}s for data`);
+  waitStart = null;
+};
+video.addEventListener("playing", () => endWait(true));
+video.addEventListener("pause", () => endWait(false));
+video.addEventListener("emptied", () => endWait(false));
+// freezes: the page normally draws every frame; a long gap means it (or the app) was stuck
+let lastFrame = null;
+function checkFrame(now) {
+  if (lastFrame !== null && now - lastFrame > 500 && document.visibilityState === "visible")
+    logEvent("freeze", `page didn't draw for ${((now - lastFrame) / 1000).toFixed(1)}s`);
+  lastFrame = now;
+}
+
 let playedSent = false;
 async function openEpisode(id) {
   player.classList.remove("hidden");
@@ -76,6 +118,7 @@ async function openEpisode(id) {
   curLine = -1;
   video.src = `/video/${id}`;
   const pos = progress.get(id) || store.get(`pos:${id}`, null);
+  logEvent("open", `${ep.show} · ${ep.title}${pos ? ` (resume ${fmt(pos.t)})` : ""}`);
   video.addEventListener("loadedmetadata", () => {
     if (pos && pos.t > 5 && pos.t < video.duration - 10) video.currentTime = pos.t;
     $("#dur").textContent = fmt(video.duration);
@@ -96,6 +139,7 @@ async function openEpisode(id) {
 }
 
 function closeEpisode() {
+  if (ep) logEvent("close");
   if (ep && video.duration) progress.save(ep.id, video.currentTime, video.duration);
   player.classList.add("hidden");
   video.pause();
@@ -153,16 +197,17 @@ function renderEnglish(t) {
   if (s !== lastEn) { enEl.textContent = s; lastEn = s; }
 }
 
-function tick() {
+function tick(now) {
   requestAnimationFrame(tick);
+  checkFrame(now);
   if (!ep) return;
   const t = video.currentTime;
-  if (stopAt !== null && t >= stopAt) { video.pause(); stopAt = null; }
+  if (stopAt !== null && t >= stopAt) { logEvent("word done"); video.pause(); stopAt = null; }
   const i = lineAt(t);
   // line-by-line mode: pause at the end of each line (once)
   if (opts.lineStop && !video.paused && curLine >= 0 && stopAt === null && lineStopDone !== curLine) {
     const l = lines[curLine];
-    if (t >= l.end + 0.12) { lineStopDone = curLine; video.pause(); return; }
+    if (t >= l.end + 0.12) { lineStopDone = curLine; logEvent("line done"); video.pause(); return; }
   }
   if (i !== curLine && !(video.paused && popupOpen())) renderLine(i);
   if (curLine >= 0) {
@@ -248,14 +293,14 @@ function playWord(j) {
 let hoverPaused = false, leaveTimer = null;
 jpEl.addEventListener("mouseenter", () => {
   clearTimeout(leaveTimer);
-  if (opts.hoverPause && !video.paused && stopAt === null) { video.pause(); hoverPaused = true; }
+  if (opts.hoverPause && !video.paused && stopAt === null) { logEvent("hover pause"); video.pause(); hoverPaused = true; }
 });
 function maybeResume() {
   clearTimeout(leaveTimer);
   leaveTimer = setTimeout(() => {
     if (jpEl.matches(":hover") || popup.matches(":hover")) return;
     hidePopup();
-    if (hoverPaused && video.paused) video.play();
+    if (hoverPaused && video.paused) { logEvent("hover resume"); video.play(); }
     hoverPaused = false;
   }, 250);
 }
@@ -268,11 +313,11 @@ jpEl.addEventListener("mouseover", (e) => {
 });
 jpEl.addEventListener("click", (e) => {
   const el = e.target.closest(".w");
-  if (el && !el.classList.contains("punct")) { hoverPaused = false; playWord(+el.dataset.j); }
+  if (el && !el.classList.contains("punct")) { logEvent("click word", el.textContent); hoverPaused = false; playWord(+el.dataset.j); }
 });
 popup.addEventListener("click", (e) => {
   const b = e.target.closest(".play");
-  if (b) { hoverPaused = false; playWord(+b.dataset.j); }
+  if (b) { logEvent("click hear it"); hoverPaused = false; playWord(+b.dataset.j); }
 });
 
 // ------------------------------------------------------------------ controls
@@ -320,8 +365,9 @@ document.querySelectorAll(".tog").forEach((b) => b.addEventListener("click", () 
 $("#seek").addEventListener("click", (e) => {
   const r = e.currentTarget.getBoundingClientRect();
   stopAt = null; video.currentTime = ((e.clientX - r.left) / r.width) * video.duration;
+  logEvent("click seek bar", `to ${fmt(video.currentTime)}`);
 });
-video.addEventListener("click", togglePlay);
+video.addEventListener("click", () => { logEvent("click video"); togglePlay(); });
 
 document.addEventListener("keydown", (e) => {
   if (!ep || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -334,7 +380,7 @@ document.addEventListener("keydown", (e) => {
     "?": () => $("#help").classList.toggle("hidden"), Escape: () => { if (!document.fullscreenElement) leavePlayer(); },
   };
   const fn = map[k] || map[k.toLowerCase()];
-  if (fn) { e.preventDefault(); fn(); wake(); }
+  if (fn) { logEvent("key", k === " " ? "Space" : k); e.preventDefault(); fn(); wake(); }
 });
 
 // hide controls + cursor while watching
@@ -348,7 +394,10 @@ stage.addEventListener("mousemove", wake);
 video.addEventListener("pause", () => { stage.classList.remove("idle"); $("#subs").classList.add("raised"); });
 video.addEventListener("play", () => { wake(); $("#subs").classList.remove("raised"); });
 
-window.Player = { open: openEpisode, close: closeEpisode, isOpen: () => !!ep, progress };
+window.Player = { open: openEpisode, close: closeEpisode, isOpen: () => !!ep, progress, log: logEvent };
 
 // buttons shouldn't keep keyboard focus (Space would press them again)
-document.querySelectorAll("#chrome button").forEach((b) => b.addEventListener("click", () => b.blur()));
+document.querySelectorAll("#chrome button").forEach((b) => b.addEventListener("click", () => {
+  logEvent("click", b.getAttribute("aria-label") || b.textContent.trim() || b.id);
+  b.blur();
+}));

@@ -10,6 +10,7 @@ import json
 import mimetypes
 import re
 import threading
+import time
 import urllib.error
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
@@ -38,11 +39,37 @@ def load_progress() -> dict:
 
 
 def save_progress(sid: str, t: float, d: float):
-    import time
     with _progress_lock:
         allp = load_progress()
         allp[sid] = {"t": round(t, 1), "d": round(d, 1), "at": round(time.time())}
         PROGRESS.write_text(json.dumps(allp))
+
+
+# ------------------------------------------------------------------ event log
+# Player and app events (play/pause, full screen, stalls, freezes, errors) are appended to
+# logs/server.log, so flaky behaviour can be traced afterwards.
+EVENT_LOG = ROOT / "logs" / "server.log"
+_event_lock = threading.Lock()
+
+
+def log_event(e: dict):
+    clean = lambda v: re.sub(r"\s+", " ", str(v)).strip()[:300]
+    try:
+        at = float(e.get("at") or time.time() * 1000) / 1000
+    except (TypeError, ValueError):
+        at = time.time()
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(at)) + f".{int(at * 1000) % 1000:03d}"
+    msg = " ".join(clean(e[k]) for k in ("ev", "detail") if e.get(k))
+    where = []
+    if e.get("ep"):
+        t = e.get("t")
+        where.append(clean(e["ep"]) + (f" @{int(t) // 60}:{t % 60:04.1f}" if isinstance(t, (int, float)) else ""))
+    if e.get("fs"):
+        where.append("full screen")
+    line = f"{stamp} [{'app' if e.get('src') == 'app' else 'player'}] {msg}{' (' + ', '.join(where) + ')' if where else ''}\n"
+    EVENT_LOG.parent.mkdir(exist_ok=True)
+    with _event_lock, open(EVENT_LOG, "a") as f:
+        f.write(line)
 
 
 # ------------------------------------------------------------------ study tracks on disk
@@ -307,6 +334,9 @@ class Handler(SimpleHTTPRequestHandler):
             return
         path = urllib.parse.urlparse(self.path).path
         body = self._body()
+        if path == "/api/log":
+            log_event(body if isinstance(body, dict) else {})
+            return self._json({"ok": True})
         if path == "/api/settings":
             cfg = jellyfin.load_config()
             cfg["url"] = (body.get("url") or cfg.get("url") or "http://localhost:8096").rstrip("/")
