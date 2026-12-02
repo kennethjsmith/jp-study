@@ -124,7 +124,8 @@ async function openEpisode(id) {
   ep = await (await fetch(`/api/episode/${id}`)).json();
   playedSent = false;
   await progress.load();
-  lines = ep.lines; english = ep.english || []; colors = ep.speakers || {};
+  // lineAt() looks lines up by start time; older study tracks can list a few out of order
+  lines = ep.lines.slice().sort((a, b) => a.start - b.start); english = ep.english || []; colors = ep.speakers || {};
   $("#ep-title").textContent = `${ep.show} · ${ep.title}`;
   document.title = `${ep.title} · Kikitori`;
   curLine = -1;
@@ -180,6 +181,9 @@ function lineAt(t) {
   while (lo <= hi) { const m = (lo + hi) >> 1; if (lines[m].start - 0.15 <= t) { idx = m; lo = m + 1; } else hi = m - 1; }
   if (idx < 0) return -1;
   const l = lines[idx], next = lines[idx + 1];
+  if (t <= l.end) return idx;
+  // lines can overlap (two people at once): when a short line inside a longer one ends, go back to the longer one
+  for (let k = idx - 1; k >= 0 && lines[k].start > t - 30; k--) if (t <= lines[k].end) return k;
   const linger = next ? Math.min(1.0, next.start - 0.15 - l.end) : 1.0;
   return t <= l.end + Math.max(0.25, linger) ? idx : -1;
 }

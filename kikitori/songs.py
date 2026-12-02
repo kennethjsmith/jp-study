@@ -569,7 +569,8 @@ def apply_song(song: dict, occ, lines: list[dict], english: list[dict]):
         en = ln.pop("english", None)
         if en and not subtitled:
             english.append({"start": ln["start"], "end": ln["end"], "text": en, "style": "song", "song": song["id"]})
-        lines.insert(next((i for i, l in enumerate(lines) if l["start"] > ln["start"]), len(lines)), ln)
+        lines.append(ln)
+    lines.sort(key=lambda l: l["start"])
     english.sort(key=lambda e: e["start"])
 
 
