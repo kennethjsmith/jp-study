@@ -80,12 +80,20 @@ Each stage is cached in `work/<episode-id>/`; `--redo audio,whisper,correct,spea
 5. **Words**: MeCab/UniDic (fugashi) splits lines; conjugations are kept together (食べています = one word
    from 食べる). Readings → furigana, romaji (cutlet), JMdict meanings, hand-written grammar notes
    for particles/endings (`data/grammar.json`).
-6. **Timing**: torchaudio MMS forced alignment of each line's romanized reading against the vocals
+6. **Songs** (`kikitori/songs.py`): openings and endings are the same recording every episode, often with no
+   subtitles, so their lyrics would otherwise be speech recognition on singing, different in every episode.
+   Each song is found by its audio (a log-mel fingerprint; new songs are long stretches two episodes of a show
+   share, minus subtitled dialogue such as recaps), transcribed from the vocals of each episode it plays in,
+   lined up by time so a line any episode heard stays, worded by local Qwen, translated once, and put into
+   every episode (subtitled dialogue over a song always stays). Stored in `data/songs/<show>/` (yours, not
+   in git): fix a line's `text`/`english` there, set `"locked": true`, then `python -m kikitori.songs apply "<show>"`.
+   For episodes processed earlier: `python -m kikitori.songs scan "<show>"`.
+7. **Timing**: torchaudio MMS forced alignment of each line's romanized reading against the vocals
    (more accurate than Whisper's word times; falls back to Whisper's when the match is poor).
-7. **Speakers**: the English CC names speakers only sometimes (`[LUFFY]`). Those lines become voice
+8. **Speakers**: the English CC names speakers only sometimes (`[LUFFY]`). Those lines become voice
    samples (ECAPA embeddings) in `data/voices/<show>.json` (yours, not in git), which grows with every
    episode; other lines are matched by voice and colored only when confident. Colors: `data/characters.json`.
-8. **Video**: remuxed (no re-encode) to MP4 with the Japanese audio in `<video_cache>/<show>/` so the
+9. **Video**: remuxed (no re-encode) to MP4 with the Japanese audio in `<video_cache>/<show>/` so the
    browser can play it.
 
 Output: `library/<episode-id>.json`, served by `kikitori/server.py`.

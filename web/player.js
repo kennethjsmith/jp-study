@@ -254,7 +254,8 @@ function hidePopup() {
   hoverEl = null;
 }
 
-const SRC_LABEL = { subs: "text from subtitles", "subs-only": "text from subtitles", speech: "heard by speech recognition" };
+const SRC_LABEL = { subs: "text from subtitles", "subs-only": "text from subtitles", speech: "heard by speech recognition",
+  song: "song lyrics, the same in every episode" };
 
 function showPopup(el) {
   const l = lines[curLine]; if (!l) return;
