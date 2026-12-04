@@ -1,8 +1,8 @@
 """Shared test setup.
 
 Every test runs against throwaway folders: the settings in ~/.config/kikitori, the queue, progress,
-study tracks, voice bank and speaker colors are all pointed at tmp_path, so the suite never reads or
-changes your real data. The dictionary is a tiny hand-written stand-in (tests/fixtures/jmdict-mini.json),
+study tracks, voice bank, songs, speaker colors and logs are all pointed at tmp_path, so the suite never
+reads or changes your real data (tests/test_sandbox.py checks that nothing was missed). The dictionary is a tiny hand-written stand-in (tests/fixtures/jmdict-mini.json),
 so the 110 MB JMdict download isn't needed, and nothing ever talks to LM Studio.
 
 Markers (see pyproject.toml) keep the slow tests out of the default run:
@@ -59,7 +59,7 @@ def mini_dictionary(tmp_path_factory):
 @pytest.fixture(autouse=True)
 def isolated(tmp_path, monkeypatch):
     """Redirect every file the app writes into tmp_path, and keep LM Studio out of it."""
-    from kikitori import correct, jellyfin, jobs, pipeline, server, speakers
+    from kikitori import correct, jellyfin, jobs, pipeline, server, songs, speakers
     cfg = tmp_path / "home" / ".config" / "kikitori"
     monkeypatch.setattr(jellyfin, "CONFIG", cfg / "jellyfin.json")
     monkeypatch.setattr(jellyfin, "CACHE", tmp_path / "cache")
@@ -70,18 +70,23 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "LIBRARY", tmp_path / "library")
     monkeypatch.setattr(server, "PROGRESS", tmp_path / "progress.json")
     monkeypatch.setattr(server, "IMG_CACHE", tmp_path / "cache" / "images")
+    monkeypatch.setattr(server, "EVENT_LOG", tmp_path / "logs" / "server.log")
     monkeypatch.setattr(jobs, "QUEUE", tmp_path / "queue.json")
     monkeypatch.setattr(jobs, "LOGS", tmp_path / "logs")
     monkeypatch.setattr(speakers, "VOICES", tmp_path / "voices")
     monkeypatch.setattr(speakers, "CHARS", tmp_path / "characters.json")
+    monkeypatch.setattr(songs, "SONGS", tmp_path / "songs")
+    monkeypatch.setattr(songs, "WORK", tmp_path / "work")
+    monkeypatch.setattr(songs, "LIBRARY", tmp_path / "library")
     # never load, unload or ask a real local LLM from a test
     monkeypatch.setattr(jobs.Queue, "_load_llm", lambda self: None)
     monkeypatch.setattr(jobs.Queue, "_unload_llm", lambda self: None)
     monkeypatch.setattr(correct, "available", lambda: False)
 
-    def no_llm(prompt):
-        raise AssertionError("a test tried to call LM Studio; stub correct._ask instead")
+    def no_llm(*a, **k):
+        raise AssertionError("a test tried to call LM Studio; stub correct._ask or songs._chat instead")
     monkeypatch.setattr(correct, "_ask", no_llm)
+    monkeypatch.setattr(songs, "_chat", no_llm)
     jellyfin._client.cache_clear()
     server._study.update(stamp=None, items=[])
     yield tmp_path
