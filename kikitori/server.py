@@ -234,6 +234,36 @@ def image(item_id: str, kind: str, width: int):
     return data, ctype
 
 
+# ------------------------------------------------------------------ settings
+
+DEFAULT_JELLYFIN = "http://localhost:8096"
+
+
+def _server_url(v) -> str:
+    return (v if isinstance(v, str) else "").strip().rstrip("/")
+
+
+def settings_update(saved: dict, body: dict) -> dict:
+    """The settings to test and save for a POST /api/settings.
+
+    The saved API key is only ever sent to the server address it was saved with: a request that
+    changes the address has to bring the key along. Otherwise anything able to reach this port
+    could have the saved key sent to a server of its choosing. Raises ValueError when it doesn't.
+    """
+    cfg = dict(saved)
+    saved_url = _server_url(saved.get("url")) or DEFAULT_JELLYFIN
+    cfg["url"] = _server_url(body.get("url")) or saved_url
+    key = body.get("api_key")
+    key = key.strip() if isinstance(key, str) else ""
+    if key:
+        cfg["api_key"] = key
+    elif cfg["url"] != saved_url and saved.get("api_key"):
+        raise ValueError("Paste the API key again to change the server address")
+    if isinstance(body.get("user"), str):
+        cfg["user"] = body["user"].strip()
+    return cfg
+
+
 # ------------------------------------------------------------------ http
 
 class Handler(SimpleHTTPRequestHandler):
@@ -285,7 +315,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(with_played(study_items()))
         if path == "/api/settings":
             cfg = jellyfin.load_config()
-            return self._json({"url": cfg.get("url", "http://localhost:8096"), "user": cfg.get("user", ""),
+            return self._json({"url": cfg.get("url") or DEFAULT_JELLYFIN, "user": cfg.get("user", ""),
                                "has_key": bool(cfg.get("api_key"))})
         if path == "/api/library":
             return self._api(library)
@@ -338,12 +368,10 @@ class Handler(SimpleHTTPRequestHandler):
             log_event(body if isinstance(body, dict) else {})
             return self._json({"ok": True})
         if path == "/api/settings":
-            cfg = jellyfin.load_config()
-            cfg["url"] = (body.get("url") or cfg.get("url") or "http://localhost:8096").rstrip("/")
-            if body.get("api_key"):
-                cfg["api_key"] = body["api_key"].strip()
-            if "user" in body:
-                cfg["user"] = body["user"].strip()
+            try:
+                cfg = settings_update(jellyfin.load_config(), body if isinstance(body, dict) else {})
+            except ValueError as e:
+                return self._json({"error": str(e), "need_key": True}, 400)
             try:
                 info = jellyfin.Client(cfg).check()
             except jellyfin.NotConfigured:

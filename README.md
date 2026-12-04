@@ -43,7 +43,10 @@ queues an episode (`kikitori/jobs.py`, progress in the Queue page, log in `logs/
 is kept in `data/progress.json`; finishing an episode marks it played in Jellyfin.
 
 The server listens only on this Mac (port 8097) and answers only its own pages, so other websites can't
-send it requests.
+send it requests. The saved API key is only ever sent to the Jellyfin address it was saved with: to change
+the address in Settings, paste the key again. Other accounts on the same Mac can still reach the port
+(the library, the queue, your study tracks), so this is meant for a Mac you don't share with people you
+don't trust.
 
 ## Command line
 
@@ -111,6 +114,8 @@ uv run python tools/shoot.py <episode-id> /tmp/shots 52.5 97.8 [--hover 3]   # s
 `check_timing` transcribes the vocal track up to each sampled word's highlight start and end. The word
 should be audible by the end, and not before the start. On a test episode: 100% not early, 88% fully
 audible by the end (misses are mostly transcription slips).
+
+Tests for the server's settings handling: `uv run python -m unittest discover -s tests -t .`
 
 ## Contributing
 Ideas and fixes are welcome: open an issue first for anything big. Run the app and check a processed episode

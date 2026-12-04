@@ -208,7 +208,7 @@ async function settingsPage(token) {
     <h2 style="margin-top:0">Jellyfin</h2>
     <div class="form">
       <label>Server address<input id="jf-url" value="${esc(s.url)}" spellcheck="false"></label>
-      <label>API key<input id="jf-key" type="password" placeholder="${s.has_key ? "saved (paste a new one to replace it)" : "paste the key here"}" spellcheck="false"></label>
+      <label>API key<input id="jf-key" type="password" placeholder="${s.has_key ? "saved (paste it again to change the server address, or a new one to replace it)" : "paste the key here"}" spellcheck="false"></label>
       <label>User <span class="muted" style="font-weight:400">(whose watched status to show; blank = the admin)</span><input id="jf-user" value="${esc(s.user)}" spellcheck="false"></label>
       <div><button class="btn primary" id="jf-save">Save and test</button> <span id="jf-msg" class="msg"></span></div>
       <div class="note"><b>Making an API key</b><ol><li>Open Jellyfin (localhost:8096) → Dashboard → API Keys.</li>
@@ -223,7 +223,10 @@ async function settingsPage(token) {
         user: document.getElementById("jf-user").value });
       msg.className = "msg ok"; msg.textContent = `Connected to ${r.server} (Jellyfin ${r.version})`;
       lib = null; loadLibrary(true);
-    } catch (e) { msg.className = "msg bad"; msg.textContent = e.message; }
+    } catch (e) {
+      msg.className = "msg bad"; msg.textContent = e.message;
+      if (e.data && e.data.need_key) document.getElementById("jf-key").focus();
+    }
   };
 }
 
