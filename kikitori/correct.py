@@ -10,8 +10,7 @@ import json
 import re
 import urllib.request
 
-LMSTUDIO = "http://localhost:1234/v1/chat/completions"
-MODEL = "qwen"
+from . import llm
 
 SYSTEM = """You fix speech-recognition errors in Japanese anime subtitles.
 You get numbered Japanese lines (automatic transcription of the Japanese audio), the English closed captions for the same moments, and a character name list.
@@ -25,22 +24,17 @@ Reply with JSON only: {"fixes": {"<line number>": "<corrected line>"}}"""
 
 
 def _ask(prompt: str) -> dict:
-    body = json.dumps({"model": MODEL, "temperature": 0.1, "max_tokens": 12000,
+    model = llm.model_id()
+    if not model:
+        raise OSError("the LM Studio model isn't loaded any more")
+    body = json.dumps({"model": model, "temperature": 0.1, "max_tokens": 12000,
                        "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}]}).encode()
-    req = urllib.request.Request(LMSTUDIO, body, {"Content-Type": "application/json"})
+    req = urllib.request.Request(llm.CHAT, body, {"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=600) as r:
         content = json.load(r)["choices"][0]["message"]["content"]
     content = re.sub(r"<think>.*?</think>", "", content, flags=re.S)
     m = re.search(r"\{.*\}", content, re.S)
     return json.loads(m.group(0)).get("fixes", {}) if m else {}
-
-
-def available() -> bool:
-    try:
-        with urllib.request.urlopen("http://localhost:1234/v1/models", timeout=3) as r:
-            return any(m["id"] == MODEL for m in json.load(r)["data"])
-    except Exception:
-        return False
 
 
 def retime(chars: list[dict], new_text: str) -> list[dict]:

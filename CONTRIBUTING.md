@@ -33,7 +33,7 @@ What needs a restart after a change:
 |---|---|
 | `web/*` (the UI) | reload the page |
 | the pipeline (`pipeline.py`, `nlp.py`, `align.py`, …) | nothing: every job is a fresh process. Already-made study tracks keep their old output until reprocessed |
-| `server.py`, `jellyfin.py`, `jobs.py` | restart the server. Check the Queue page first, because stopping the server stops a running job |
+| `server.py`, `jellyfin.py`, `jobs.py`, `llm.py` | restart the server. Check the Queue page first, because stopping the server stops a running job |
 | `app/main.swift` | `app/build.sh` |
 
 ## Tests
@@ -65,8 +65,9 @@ What the test setup does for you (`tests/conftest.py`):
   fails until `isolated` in `conftest.py` redirects it too.
 - **The dictionary is a tiny stand-in.** `tests/fixtures/jmdict-mini.json` has a few hand-written entries
   in JMdict's format, so tests don't need the 110 MB download. Add an entry there if your test needs a word.
-- **LM Studio is never called.** `correct._ask` and `songs._chat` raise if anything tries; stub them with
-  `monkeypatch`, as in `tests/test_correct.py`.
+- **LM Studio is never called.** To the code under test it looks not installed, so nothing is loaded, and
+  `correct._ask` and `songs._chat` raise if anything tries to ask it; stub them with `monkeypatch`, as in
+  `tests/test_correct.py`. `tests/test_llm.py` has a fake `lms` for testing the loading itself.
 - **A fake Jellyfin** (`fake_jellyfin` fixture) answers the handful of API calls Kikitori makes, so the
   library, queue, settings and watched-sync code is tested without a server.
 - **Helpers:** `chars("テキスト", start)` makes per-character timings like the Whisper stage produces,
@@ -98,6 +99,7 @@ kikitori/            Python package (no framework; standard library HTTP server)
   subs.py              reads the episode's subtitle tracks: English dialogue, CC [NAME] tags, song spans
   reference.py         Japanese subtitles as a reference: compares them with what was heard, using the audio
   correct.py           LLM fixes for mishearings via LM Studio's OpenAI-style API; retime() carries timings over
+  llm.py               the LM Studio model: which one ("llm_model" in config.json), loaded only if downloaded   (python -m kikitori.llm)
   nlp.py               Japanese text -> study words: fugashi/UniDic tokens, furigana, romaji, JMdict, grammar notes
   align.py             MMS forced alignment (word timing) and ctc_nll(), the "does this text fit the audio" score
   songs.py             openings/endings: found by their audio, lyrics worked out once per show   (python -m kikitori.songs)

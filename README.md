@@ -40,9 +40,9 @@ what the screenshots show).
 
 - **A Mac with Apple Silicon** (M1 or later) and macOS 13 or newer. Speech recognition runs on the Mac's
   GPU with [MLX](https://github.com/ml-explore/mlx), so Intel Macs, Linux and Windows aren't supported yet.
-- **Memory:** 16 GB should be enough for everything except the optional mishearing-fix step. That step
-  uses a 35B model in LM Studio by default, which wants roughly 32 GB or more. See
-  [LM Studio](#lm-studio-optional) for smaller options.
+- **Memory:** 16 GB should be enough for everything except the optional LM Studio step. Its default model
+  is a 38 GB download meant for a Mac with 64 GB or more. A smaller model works on a smaller Mac, and
+  without one the step is simply skipped. See [LM Studio](#lm-studio-optional).
 - **Disk:** about 8 GB. That's 1.6 GB of Python packages, 4.5 GB of speech models (downloaded the first
   time you process an episode), and 150 MB for the dictionary. Each processed episode also gets an MP4
   copy, about the size of the original video.
@@ -167,27 +167,44 @@ suggests fixes, using the English captions as context. The LLM sometimes paraphr
 so every suggestion is checked against the audio. A fix is kept only if it sounds at least as much like
 what was said as the original.
 
+The same model also settles the lyrics of openings and endings, which every episode of a show shares.
+
+**Which model.** The default is **Qwen3.6 35B A3B** (`qwen3.6-35b-a3b-mlx`). It's a 38 GB download and wants
+a Mac with 64 GB of memory or more, so most Macs can't run it. That's fine: any instruct model LM Studio can
+run will do. A smaller model suggests fewer and worse fixes, but every suggestion is still checked against
+the audio, so a weaker model mostly means fewer fixes rather than wrong ones.
+
+**Kikitori never downloads a model.** It only uses one you've already downloaded in LM Studio. If the model
+it's set to use isn't there, the step is skipped and the log says so.
+
 **To set it up:**
 
 1. Install LM Studio and its command line tool, `lms` (see [LM Studio's CLI docs](https://lmstudio.ai/docs/cli)).
-2. Download the default model, **Qwen3.6 35B A3B (MLX)**, model key `qwen3.6-35b-a3b-mlx`.
+2. Download a model in LM Studio. LM Studio tells you whether a model fits your Mac before you download it.
+   Leave some room: the speech models need a few GB of their own while an episode is processed, and the
+   LLM stays loaded the whole time.
+3. Unless it's the default model, tell Kikitori its model key (the name `lms ls` shows) in
+   `~/.config/kikitori/config.json`:
 
-`bin/kikitori-add` and the app's queue then load it automatically under the name `qwen`, and unload it
-when they're done.
+   ```json
+   {"llm_model": "your-model-key"}
+   ```
 
-**On a smaller Mac**, load any instruct model yourself under that name before processing:
+   If the file already has `video_cache`, add `llm_model` next to it.
+4. Check what Kikitori sees: `uv run python -m kikitori.llm` shows the model, and whether it's downloaded
+   and loaded.
 
-```sh
-lms load <model-key> --identifier qwen
-```
+`bin/kikitori-add` and the app's queue load the model while they work and unload it after. If you've loaded
+it yourself in LM Studio, they use your copy and leave it loaded. Kikitori loads it with a 32,768-token
+context; with less, long batches of lines get split into smaller ones.
 
-Kikitori uses whatever model answers to `qwen` at `localhost:1234`. Smaller models suggest worse fixes,
-but the audio check still throws out the ones that don't fit.
+**To turn it off**, even with LM Studio running, set `{"llm_model": false}` in the same file.
 
-**Without LM Studio**, the step is skipped with a log line
-(`LM Studio model not loaded: skipping transcription fixes`) and everything else runs the same. Lines show
-what speech recognition heard, or the Japanese subtitles when the episode has them. Hovering over a word
-shows where its line came from.
+**Without LM Studio** (or with the step turned off, or without the model), the step is skipped with a log
+line (`no LM Studio model loaded: skipping transcription fixes`) and everything else runs the same. Lines
+show what speech recognition heard, or the Japanese subtitles when the episode has them. Hovering over a
+word shows where its line came from. Song lyrics are then the most common reading across episodes, without
+an English translation.
 
 ## Using the player
 
@@ -205,7 +222,7 @@ shows where its line came from.
 | What | Where | In git? |
 |---|---|---|
 | Jellyfin address and key | `~/.config/kikitori/jellyfin.json` | no |
-| Where MP4s go | `~/.config/kikitori/config.json` (`video_cache`) | no |
+| Where MP4s go, which LM Studio model | `~/.config/kikitori/config.json` (`video_cache`, `llm_model`) | no |
 | Study tracks | `library/*.json` | no |
 | Intermediate files per episode (audio, transcripts, reports) | `work/<episode-id>/` | no |
 | Watch progress, queue | `data/progress.json`, `data/queue.json` | no |
@@ -233,6 +250,8 @@ PyTorch's servers) the first time they're needed.
   so it picks up where it stopped.
 - **"video drive not connected"**: the MP4 lives in your `video_cache` folder, and that drive isn't
   mounted.
+- **Mishearing fixes are skipped**: `uv run python -m kikitori.llm` shows which model Kikitori is looking
+  for and whether LM Studio has it downloaded and loaded. See [LM Studio](#lm-studio-optional).
 - **Wrong song lyrics**: openings and endings get the same lyrics in every episode, from
   `data/songs/<show>/`. Fix a line's `text` or `english` there, set `"locked": true` so new episodes don't
   change it back, then run `uv run python -m kikitori.songs apply "<show>"` to update every episode. For

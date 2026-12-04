@@ -59,11 +59,12 @@ def mini_dictionary(tmp_path_factory):
 @pytest.fixture(autouse=True)
 def isolated(tmp_path, monkeypatch):
     """Redirect every file the app writes into tmp_path, and keep LM Studio out of it."""
-    from kikitori import correct, jellyfin, jobs, pipeline, server, songs, speakers
+    from kikitori import correct, jellyfin, jobs, llm, pipeline, server, songs, speakers
     cfg = tmp_path / "home" / ".config" / "kikitori"
     monkeypatch.setattr(jellyfin, "CONFIG", cfg / "jellyfin.json")
     monkeypatch.setattr(jellyfin, "CACHE", tmp_path / "cache")
     monkeypatch.setattr(pipeline, "CONFIG", cfg / "config.json")
+    monkeypatch.setattr(llm, "CONFIG", cfg / "config.json")
     monkeypatch.setattr(pipeline, "WORK", tmp_path / "work")
     monkeypatch.setattr(pipeline, "LIBRARY", tmp_path / "library")
     monkeypatch.setattr(pipeline, "MEDIA", tmp_path / "videos")
@@ -79,9 +80,10 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(songs, "WORK", tmp_path / "work")
     monkeypatch.setattr(songs, "LIBRARY", tmp_path / "library")
     # never load, unload or ask a real local LLM from a test
-    monkeypatch.setattr(jobs.Queue, "_load_llm", lambda self: None)
+    monkeypatch.setattr(llm, "LMS", str(tmp_path / "no-lms"))  # as if LM Studio weren't installed...
+    monkeypatch.setattr(llm, "_models", lambda: [])             # ...and its server weren't running
+    monkeypatch.setattr(jobs.Queue, "_load_llm", lambda self, log: None)
     monkeypatch.setattr(jobs.Queue, "_unload_llm", lambda self: None)
-    monkeypatch.setattr(correct, "available", lambda: False)
 
     def no_llm(*a, **k):
         raise AssertionError("a test tried to call LM Studio; stub correct._ask or songs._chat instead")

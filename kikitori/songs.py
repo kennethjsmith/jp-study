@@ -328,13 +328,16 @@ Reply with JSON only, with every line number: {"1": "...", "2": "..."}"""
 
 def _chat(system: str, prompt: str, tries: int = 2) -> dict:
     """Ask the local LLM; returns its JSON reply (asked again once if the reply has none)."""
-    from .correct import LMSTUDIO, MODEL
+    from . import llm
     err = None
     for _ in range(tries):
-        body = json.dumps({"model": MODEL, "temperature": 0.2, "max_tokens": 12000,
+        model = llm.model_id()
+        if not model:
+            raise OSError("the LM Studio model isn't loaded any more")
+        body = json.dumps({"model": model, "temperature": 0.2, "max_tokens": 12000,
                            "messages": [{"role": "system", "content": system},
                                         {"role": "user", "content": prompt}]}).encode()
-        req = urllib.request.Request(LMSTUDIO, body, {"Content-Type": "application/json"})
+        req = urllib.request.Request(llm.CHAT, body, {"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=900) as r:
                 content = json.load(r)["choices"][0]["message"]["content"] or ""
@@ -458,12 +461,12 @@ def learn(song: dict, log=print, current: dict | None = None, force: bool = Fals
     Which lines exist is decided by timing (a line any take heard stays); the LLM only settles each line's words.
     Skipped when locked or when nothing new would go in. Returns True if the lyrics changed.
     `current`: {slug: lines} for an episode that isn't in the library yet."""
-    from .correct import available
+    from .llm import ready
     from .pipeline import build_line, normalize
     if song.get("locked"):
         return False
     eps = [s for s in song["seen"] if (WORK / s / "vocals.wav").exists()][:MAX_TAKES]
-    llm = available()
+    llm = ready()
     if not force and song["lines"] and sorted(eps) == sorted(song["takes"]) and (song.get("with_llm") or not llm):
         return False
     takes = [_join_short(_take(song, slug, _episode_dialogue(slug, current), log)) for slug in eps]
@@ -617,18 +620,13 @@ def process_episode(slug: str, show: str, lines: list[dict], english: list[dict]
 
 def _with_llm(fn):
     """Run fn with the local LLM loaded (as the processing queue does), unloading it after if we loaded it."""
-    from .correct import available
-    from .jobs import LMS
-    loaded = False
-    if not available() and Path(LMS).exists():
-        subprocess.run([LMS, "server", "start"], capture_output=True)
-        loaded = subprocess.run([LMS, "load", "qwen3.6-35b-a3b-mlx", "--identifier", "qwen", "--context-length",
-                                 "32768", "-y"], capture_output=True).returncode == 0
+    from . import llm
+    loaded = llm.load()
     try:
         return fn()
     finally:
         if loaded:
-            subprocess.run([LMS, "unload", "qwen"], capture_output=True)
+            llm.unload()
 
 
 def _shows(query: str) -> list[str]:

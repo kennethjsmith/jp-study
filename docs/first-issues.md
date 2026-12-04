@@ -37,40 +37,24 @@ helpful. Add a test next to `test_queue_an_episode` in `tests/test_server.py`.
 
 ---
 
-## 3. Make the LM Studio model configurable
+## 3. A `--no-llm` switch for the pipeline
 
-**Why:** the fix step always loads `qwen3.6-35b-a3b-mlx`, which needs a Mac with a lot of memory. People with
-16 GB Macs have to load a smaller model by hand under the name `qwen` before every run.
-
-**Where:** the model key is hard-coded in three places: `Queue._load_llm` in `kikitori/jobs.py`,
-`bin/kikitori-add`, and the hint logged by `stage_correct` in `kikitori/pipeline.py`. Settings already live
-in `~/.config/kikitori/config.json` (see `pipeline.video_cache()`).
-
-**Done when:** `{"llm_model": "<lm studio model key>"}` in `config.json` is used everywhere, with the current
-model as the default. Ideally `bin/kikitori-add` asks Python for the value instead of parsing JSON in zsh.
-Update the README's LM Studio section and add a test for reading the setting.
-
-**Size:** small–medium · Python, shell
-
----
-
-## 4. A `--no-llm` switch for the pipeline
-
-**Why:** sometimes you want a run that doesn't touch LM Studio even though it's running: to compare
+**Why:** sometimes you want one run that doesn't touch LM Studio even though it's running: to compare
 results with and without the fix step, to keep a model you're using loaded, or for reproducible
-checks.
+checks. `"llm_model": false` in `config.json` does this, but for every run until you change it back.
 
-**Where:** `main()` and `stage_correct()` in `kikitori/pipeline.py`; `bin/kikitori-add` (it loads the model
-before running the pipeline).
+**Where:** `main()` and `stage_correct()` in `kikitori/pipeline.py`, and `learn()` in `kikitori/songs.py`.
+Everything asks `kikitori/llm.py` whether a model is ready, so a switch there may be all it takes.
+`bin/kikitori-add` passes its arguments through to the pipeline (with `--load-llm`).
 
 **Done when:** `python -m kikitori.pipeline --no-llm file.mkv` and `bin/kikitori-add --no-llm file.mkv` skip
 the fix step without asking LM Studio anything (and without loading a model). Mention it in the README.
 
-**Size:** small · Python, shell
+**Size:** small · Python
 
 ---
 
-## 5. Keep your own speaker colors out of git
+## 4. Keep your own speaker colors out of git
 
 **Why:** `data/characters.json` is tracked in git (it ships example colors), but the pipeline adds every
 new speaker from your episodes to it. After processing anything, `git status` shows it modified, and it's
@@ -87,7 +71,7 @@ Extend `tests/test_speakers.py`.
 
 ---
 
-## 6. Compound words split with the wrong reading (日本語 → にっぽん + ご)
+## 5. Compound words split with the wrong reading (日本語 → にっぽん + ご)
 
 **Why:** UniDic splits some everyday compounds into parts, and the parts can get a reading that's wrong in
 context. 日本語 shows as 日本 (にっぽん) + 語 (ご), and the dictionary pop-up shows two words instead of
@@ -105,7 +89,7 @@ before and after, and check that nothing else changed for the worse.
 
 ---
 
-## 7. Map Jellyfin's file paths to this Mac's
+## 6. Map Jellyfin's file paths to this Mac's
 
 **Why:** Kikitori opens episode files at the path Jellyfin reports. When Jellyfin runs on a NAS or in Docker,
 that path (`/data/anime/Show/…`) doesn't exist on the Mac, even if the same files are mounted at
@@ -122,7 +106,7 @@ path is used. Optionally, add a field on the Settings page. Test with the `fake_
 
 ---
 
-## 8. Check that the Mac app still compiles, in CI
+## 7. Check that the Mac app still compiles, in CI
 
 **Why:** CI runs the Python tests, but nothing checks `app/main.swift`, so a typo there would only show up
 when someone runs `app/build.sh`.
@@ -137,7 +121,7 @@ it or touching the Dock.
 
 ---
 
-## 9. A browser smoke test for the player
+## 8. A browser smoke test for the player
 
 **Why:** `web/player.js` (karaoke highlighting, the word pop-up, keyboard shortcuts) has no tests. The pieces
 are already there: `tools/make_demo.py` makes an episode, the server can run on any port, and Playwright

@@ -86,6 +86,9 @@ def test_a_failed_batch_is_retried_in_halves_then_reported(monkeypatch):
 
 
 def test_think_tags_and_prose_around_the_json_are_tolerated(monkeypatch):
+    import json
+    sent = []
+
     class Reply:
         def __enter__(self):
             return self
@@ -94,8 +97,15 @@ def test_think_tags_and_prose_around_the_json_are_tolerated(monkeypatch):
             return False
 
         def read(self):
-            import json
             content = '<think>hmm</think>Sure! {"fixes": {"1": "航海"}} hope that helps'
             return json.dumps({"choices": [{"message": {"content": content}}]}).encode()
-    monkeypatch.setattr(correct.urllib.request, "urlopen", lambda req, timeout: Reply())
+    monkeypatch.setattr(correct.llm, "model_id", lambda: "my-model")
+    monkeypatch.setattr(correct.urllib.request, "urlopen", lambda req, timeout: sent.append(req) or Reply())
     assert REAL_ASK("prompt") == {"1": "航海"}
+    assert json.loads(sent[0].data)["model"] == "my-model"  # asks the copy that's loaded, whatever its name
+
+
+def test_asking_without_a_loaded_model_fails_like_a_network_error(monkeypatch):
+    monkeypatch.setattr(correct.llm, "model_id", lambda: None)  # unloaded mid-run: the batch is retried later
+    with pytest.raises(OSError):
+        REAL_ASK("prompt")

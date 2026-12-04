@@ -236,13 +236,13 @@ def speech_ranges(n: int, skip: set[int], size: int = 24) -> list[list[int]]:
 
 def stage_correct(line_chars, cc_text, cc_events, show, wd: Path, skip: set[int] = frozenset()):
     """LLM fixes for mishearings; cached by original line text so reruns are free."""
-    from . import correct
+    from . import correct, llm
     cache_p = wd / "corrections.json"
     cache = json.load(open(cache_p, encoding="utf-8")) if cache_p.exists() else None
     texts = ["".join(c["ch"] for c in cs) for cs in line_chars]
     if cache is None or cache.get("texts") != texts:
-        if not correct.available():
-            log("  (LM Studio model not loaded: skipping transcription fixes; run `lms load qwen3.6-35b-a3b-mlx --identifier qwen`)")
+        if not llm.ready():
+            log("  (no LM Studio model loaded: skipping transcription fixes; see README → LM Studio)")
             return line_chars
         log("fixing mishearings (local LLM)")
         names_all = json.load(open(ROOT / "data" / "names.json", encoding="utf-8"))
@@ -258,7 +258,7 @@ def stage_correct(line_chars, cc_text, cc_events, show, wd: Path, skip: set[int]
         cache = {"texts": texts, "changes": changes, "verify": VERIFY_VERSION, "failed": failed}
         json.dump(cache, open(cache_p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     elif cache.get("failed"):  # some batches failed last time: retry just those lines
-        if correct.available():
+        if llm.ready():
             log(f"retrying transcription fixes for lines {cache['failed']}")
             names_all = json.load(open(ROOT / "data" / "names.json", encoding="utf-8"))
             known = names_all.get(show, {})
@@ -451,10 +451,18 @@ def main():
     ap.add_argument("files", nargs="+", type=Path)
     ap.add_argument("--redo", default="", help="comma list of stages to redo: audio,whisper,correct,speakers")
     ap.add_argument("--jellyfin-id", default=None, help="Jellyfin item id (links the study track to the library)")
+    ap.add_argument("--load-llm", action="store_true",
+                    help="load the LM Studio model for this run if it's downloaded and not loaded yet, and unload it after")
     a = ap.parse_args()
     redo = {s for s in a.redo.split(",") if s}
-    for f in a.files:
-        process(f.resolve(), redo, a.jellyfin_id if len(a.files) == 1 else None)
+    from . import llm
+    loaded = a.load_llm and llm.load(log)
+    try:
+        for f in a.files:
+            process(f.resolve(), redo, a.jellyfin_id if len(a.files) == 1 else None)
+    finally:
+        if loaded:
+            llm.unload()
 
 
 if __name__ == "__main__":
