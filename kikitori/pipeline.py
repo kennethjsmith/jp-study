@@ -419,10 +419,16 @@ def process(mkv: Path, redo: set[str], jellyfin_id: str | None = None):
         mid = (ln["start"] + ln["end"]) / 2
         if any(a - 1 <= mid <= b + 1 for a, b in songs):
             ln["song"] = True
+    log("finding opening/ending songs")
+    from . import songs as song_store
+    song_store.process_episode(slug, meta["show"], lines, english, log)
     log("timing words against the audio (forced alignment)")
     from .align import align_lines
     st = align_lines(lines, vocals, log)
     log(f"  {st['aligned']} lines aligned, {st['fallback']} kept whisper timing")
+    # alignment moves line starts, so a short line can end up before the one listed ahead of it;
+    # the player looks lines up by start time
+    lines.sort(key=lambda l: l["start"])
     log("identifying speakers")
     speakers.assign(lines, cc, vocals, wd, meta["show"], english, slug)
     media = stage_media(mkv, slug, meta)

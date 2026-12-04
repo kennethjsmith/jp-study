@@ -29,7 +29,7 @@
     "Student C": "#ff8fc8",
     "Ririka": "#7fd4ff"
   },
-  "Steel Ball Run - JoJo's Bizarre Adventure": {
+  "JoJo's Bizarre Adventure": {
     "\u3076\u3064\u304b\u308b\u97f3": "#ff6b6b",
     "\u30a2\u30d6\u30c9\u30a5\u30eb": "#ffb347",
     "\u30b5\u30f3\u30c9\u30de\u30f3": "#ff8fc8",
@@ -75,6 +75,5 @@
     "\u9244\u7403\u306e\u56de\u8ee2\u97f3": "#ffe066",
     "\u96f7\u304c\u9cf4\u308b\u97f3": "#5ce1c6",
     "\u99ac\u306e\u3044\u306a\u306a\u304d": "#ff9e7a"
-  },
-  "Steel Ball Run - JoJo's Bizarre Adventure - S01E09": {}
+  }
 }

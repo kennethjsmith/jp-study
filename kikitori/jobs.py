@@ -29,6 +29,7 @@ STAGES = [
     ("retrying transcription fixes", "Fixing mishearings", 30),
     ("re-checking cached corrections", "Checking fixes", 70),
     ("building lines", "Looking up words", 78),
+    ("finding opening/ending songs", "Finding songs", 80),
     ("timing words", "Timing words", 82),
     ("identifying speakers", "Finding speakers", 92),
     ("remuxing video", "Preparing video", 96),

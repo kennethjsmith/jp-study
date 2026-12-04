@@ -147,7 +147,8 @@ Jellyfin itself isn't changed: Kikitori only reads your library and sets the wat
    on the same Mac), paste the key, and optionally enter the Jellyfin user whose watched status you want.
    Then press **Save and test**.
 
-The key is saved only on your Mac, in `~/.config/kikitori/jellyfin.json` (readable by you only).
+The key is saved only on your Mac, in `~/.config/kikitori/jellyfin.json` (readable by you only). It's only
+ever sent to the Jellyfin address it was saved with: to change the address in Settings, paste the key again.
 
 Kikitori opens the episode files at the paths Jellyfin reports. If Jellyfin runs on another machine, its
 paths (`/data/anime/…`) won't exist on your Mac and queued episodes will fail. For now, run Jellyfin on
@@ -215,7 +216,9 @@ shows where its line came from.
 ## Privacy
 
 Everything runs on your Mac. The server listens only on `127.0.0.1:8097`. It answers only its own pages,
-so other websites open in your browser can't send it requests. Nothing is uploaded. The only things
+so other websites open in your browser can't send it requests. Other accounts on the same Mac can still
+reach the port (the library, the queue, your study tracks), so Kikitori is meant for a Mac you don't share
+with people you don't trust. Nothing is uploaded. The only things
 downloaded are the Python packages, the dictionary, and the speech models (from Hugging Face and
 PyTorch's servers) the first time they're needed.
 

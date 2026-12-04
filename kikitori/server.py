@@ -10,6 +10,7 @@ import json
 import mimetypes
 import re
 import threading
+import time
 import urllib.error
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
@@ -38,11 +39,37 @@ def load_progress() -> dict:
 
 
 def save_progress(sid: str, t: float, d: float):
-    import time
     with _progress_lock:
         allp = load_progress()
         allp[sid] = {"t": round(t, 1), "d": round(d, 1), "at": round(time.time())}
         PROGRESS.write_text(json.dumps(allp))
+
+
+# ------------------------------------------------------------------ event log
+# Player and app events (play/pause, full screen, stalls, freezes, errors) are appended to
+# logs/server.log, so flaky behaviour can be traced afterwards.
+EVENT_LOG = ROOT / "logs" / "server.log"
+_event_lock = threading.Lock()
+
+
+def log_event(e: dict):
+    clean = lambda v: re.sub(r"\s+", " ", str(v)).strip()[:300]
+    try:
+        at = float(e.get("at") or time.time() * 1000) / 1000
+    except (TypeError, ValueError):
+        at = time.time()
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(at)) + f".{int(at * 1000) % 1000:03d}"
+    msg = " ".join(clean(e[k]) for k in ("ev", "detail") if e.get(k))
+    where = []
+    if e.get("ep"):
+        t = e.get("t")
+        where.append(clean(e["ep"]) + (f" @{int(t) // 60}:{t % 60:04.1f}" if isinstance(t, (int, float)) else ""))
+    if e.get("fs"):
+        where.append("full screen")
+    line = f"{stamp} [{'app' if e.get('src') == 'app' else 'player'}] {msg}{' (' + ', '.join(where) + ')' if where else ''}\n"
+    EVENT_LOG.parent.mkdir(exist_ok=True)
+    with _event_lock, open(EVENT_LOG, "a") as f:
+        f.write(line)
 
 
 # ------------------------------------------------------------------ study tracks on disk
@@ -207,6 +234,36 @@ def image(item_id: str, kind: str, width: int):
     return data, ctype
 
 
+# ------------------------------------------------------------------ settings
+
+DEFAULT_JELLYFIN = "http://localhost:8096"
+
+
+def _server_url(v) -> str:
+    return (v if isinstance(v, str) else "").strip().rstrip("/")
+
+
+def settings_update(saved: dict, body: dict) -> dict:
+    """The settings to test and save for a POST /api/settings.
+
+    The saved API key is only ever sent to the server address it was saved with: a request that
+    changes the address has to bring the key along. Otherwise anything able to reach this port
+    could have the saved key sent to a server of its choosing. Raises ValueError when it doesn't.
+    """
+    cfg = dict(saved)
+    saved_url = _server_url(saved.get("url")) or DEFAULT_JELLYFIN
+    cfg["url"] = _server_url(body.get("url")) or saved_url
+    key = body.get("api_key")
+    key = key.strip() if isinstance(key, str) else ""
+    if key:
+        cfg["api_key"] = key
+    elif cfg["url"] != saved_url and saved.get("api_key"):
+        raise ValueError("Paste the API key again to change the server address")
+    if isinstance(body.get("user"), str):
+        cfg["user"] = body["user"].strip()
+    return cfg
+
+
 # ------------------------------------------------------------------ http
 
 class Handler(SimpleHTTPRequestHandler):
@@ -258,7 +315,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(with_played(study_items()))
         if path == "/api/settings":
             cfg = jellyfin.load_config()
-            return self._json({"url": cfg.get("url", "http://localhost:8096"), "user": cfg.get("user", ""),
+            return self._json({"url": cfg.get("url") or DEFAULT_JELLYFIN, "user": cfg.get("user", ""),
                                "has_key": bool(cfg.get("api_key"))})
         if path == "/api/library":
             return self._api(library)
@@ -307,13 +364,14 @@ class Handler(SimpleHTTPRequestHandler):
             return
         path = urllib.parse.urlparse(self.path).path
         body = self._body()
+        if path == "/api/log":
+            log_event(body if isinstance(body, dict) else {})
+            return self._json({"ok": True})
         if path == "/api/settings":
-            cfg = jellyfin.load_config()
-            cfg["url"] = (body.get("url") or cfg.get("url") or "http://localhost:8096").rstrip("/")
-            if body.get("api_key"):
-                cfg["api_key"] = body["api_key"].strip()
-            if "user" in body:
-                cfg["user"] = body["user"].strip()
+            try:
+                cfg = settings_update(jellyfin.load_config(), body if isinstance(body, dict) else {})
+            except ValueError as e:
+                return self._json({"error": str(e), "need_key": True}, 400)
             try:
                 info = jellyfin.Client(cfg).check()
             except jellyfin.NotConfigured:
