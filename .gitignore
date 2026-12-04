@@ -15,3 +15,7 @@ data/progress.json
 data/voices/
 # opening/ending lyrics and fingerprints learned from your own episodes
 data/songs/
+# speaker colors added for your own shows (data/characters.json has the examples)
+data/characters.local.json
+demo/
+.pytest_cache/

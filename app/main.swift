@@ -32,9 +32,11 @@ func startServer() {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/bin/zsh")
     // nohup + & so the server outlives the app (processing jobs keep going)
-    // the start and the exit status go in logs/server.log, so a server that fails to come up leaves a trace
+    // the start and the exit status go in logs/server.log, so a server that fails to come up leaves a trace.
+    // Apps don't get your shell's PATH, so look for uv where its installers put it (Homebrew, the uv installer, cargo).
     let stamp = "$(date '+%Y-%m-%d %H:%M:%S')"
-    p.arguments = ["-c", "cd '\(dir)' && { echo \"\(stamp) [app] starting server\"; nohup /opt/homebrew/bin/uv run python -m kikitori.server --port \(port); rc=$?; echo \"\(stamp) [app] server stopped (exit $rc)\"; } >> logs/server.log 2>&1 &"]
+    let path = "$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/.cargo/bin"
+    p.arguments = ["-c", "cd '\(dir)' && export PATH=\"\(path)\" && { echo \"\(stamp) [app] starting server\"; nohup uv run python -m kikitori.server --port \(port); rc=$?; echo \"\(stamp) [app] server stopped (exit $rc)\"; } >> logs/server.log 2>&1 &"]
     try? p.run()
     p.waitUntilExit()
 }

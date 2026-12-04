@@ -6,18 +6,18 @@ running restarts from its cached stages).
 from __future__ import annotations
 
 import json
-import shutil
 import subprocess
 import sys
 import threading
 import time
-import urllib.request
 import uuid
 from pathlib import Path
 
+from . import llm
+
 ROOT = Path(__file__).resolve().parent.parent
 QUEUE = ROOT / "data" / "queue.json"
-LMS = shutil.which("lms") or str(Path.home() / ".lmstudio" / "bin" / "lms")
+LOGS = ROOT / "logs"
 
 # pipeline log line -> (stage label, progress when it starts)
 STAGES = [
@@ -115,13 +115,14 @@ class Queue:
         with self.lock:
             job.update(status="running", stage="Starting", progress=1, started=time.time())
             self._save()
-        self._load_llm()
         cmd = [sys.executable, "-u", "-m", "kikitori.pipeline", job["path"]]
         if job.get("item_id"):
             cmd += ["--jellyfin-id", job["item_id"]]
-        log = open(ROOT / "logs" / "queue.log", "a")
+        LOGS.mkdir(parents=True, exist_ok=True)  # not in git: a fresh clone doesn't have it yet
+        log = open(LOGS / "queue.log", "a")
         log.write(f"\n=== {time.ctime()} {job['path']}\n")
         try:
+            self._load_llm(lambda msg: (log.write(msg + "\n"), log.flush()))
             self.proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             tail = []
             for line in self.proc.stdout:
@@ -129,7 +130,7 @@ class Queue:
                 tail = (tail + [line.strip()])[-15:]
                 low = line.lower()
                 for key, label, pct in STAGES:
-                    if key in low:
+                    if key.lower() in low:
                         with self.lock:
                             job.update(stage=label, progress=pct)
             rc = self.proc.wait()
@@ -151,22 +152,12 @@ class Queue:
             log.close()
 
     # ---------------------------------------------------------------- local LLM (fix step)
-    def _llm_ready(self):
-        try:
-            with urllib.request.urlopen("http://localhost:1234/v1/models", timeout=2) as r:
-                return any(m["id"] == "qwen" for m in json.load(r)["data"])
-        except Exception:
-            return False
-
-    def _load_llm(self):
-        if self._llm_ready() or not Path(LMS).exists():
-            return
-        subprocess.run([LMS, "server", "start"], capture_output=True)
-        r = subprocess.run([LMS, "load", "qwen3.6-35b-a3b-mlx", "--identifier", "qwen", "--context-length", "32768",
-                            "--parallel", "4", "-y"], capture_output=True)
-        self.loaded_llm = r.returncode == 0
+    # loaded before the first job and kept loaded until the queue is empty (see kikitori/llm.py)
+    def _load_llm(self, log):
+        if not self.loaded_llm:
+            self.loaded_llm = llm.load(log)
 
     def _unload_llm(self):
         if self.loaded_llm:
-            subprocess.run([LMS, "unload", "qwen"], capture_output=True)
+            llm.unload()
             self.loaded_llm = False

@@ -1,0 +1,40 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    # Apple Silicon, like the app itself: MLX Whisper only installs on macOS arm64.
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+          cache-python: true
+
+      - name: Install ffmpeg
+        run: command -v ffmpeg || brew install ffmpeg
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
+
+      - name: Install Python dependencies
+        run: uv sync --locked
+
+      # Tests marked models / gpu / jellyfin need downloads, an Apple GPU or a Jellyfin server: skipped here.
+      # Run them on your Mac with:  uv run pytest -m "models or gpu"   /   uv run pytest -m jellyfin
+      - name: Run tests
+        run: uv run pytest -m "not models and not gpu and not jellyfin" -ra

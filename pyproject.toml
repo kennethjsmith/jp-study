@@ -25,4 +25,17 @@ package = false
 [dependency-groups]
 dev = [
     "playwright>=1.65.2",
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# The default run is fast and needs no models, GPU or Jellyfin (it's what CI runs).
+# Opt in to the rest with -m, e.g.  uv run pytest -m models   or   uv run pytest -m ""  for everything.
+addopts = ["-m", "not models and not gpu and not jellyfin"]
+markers = [
+    "models: downloads or runs the speech models (Whisper, demucs, MMS, ECAPA): slow, several GB on first run",
+    "gpu: needs an Apple Silicon GPU (MLX / Metal)",
+    "jellyfin: talks to the Jellyfin server set up in the app (~/.config/kikitori/jellyfin.json); read-only",
+    "ffmpeg: needs ffmpeg and ffprobe on PATH (skipped automatically when they're missing)",
 ]
