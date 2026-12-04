@@ -76,6 +76,7 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(jobs, "LOGS", tmp_path / "logs")
     monkeypatch.setattr(speakers, "VOICES", tmp_path / "voices")
     monkeypatch.setattr(speakers, "CHARS", tmp_path / "characters.json")
+    monkeypatch.setattr(speakers, "MY_CHARS", tmp_path / "characters.local.json")
     monkeypatch.setattr(songs, "SONGS", tmp_path / "songs")
     monkeypatch.setattr(songs, "WORK", tmp_path / "work")
     monkeypatch.setattr(songs, "LIBRARY", tmp_path / "library")

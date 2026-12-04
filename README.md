@@ -228,7 +228,8 @@ an English translation.
 | Watch progress, queue | `data/progress.json`, `data/queue.json` | no |
 | Voice samples learned from your episodes | `data/voices/` | no |
 | Opening/ending lyrics learned from your episodes | `data/songs/` | no |
-| Speaker colors, character names, grammar notes | `data/characters.json`, `data/names.json`, `data/grammar.json` | yes |
+| Speaker colors for your shows (edit a color here) | `data/characters.local.json` | no |
+| Example speaker colors, character names, grammar notes | `data/characters.json`, `data/names.json`, `data/grammar.json` | yes |
 | Logs | `logs/server.log`, `logs/queue.log` | no |
 
 ## Privacy

@@ -54,24 +54,7 @@ the fix step without asking LM Studio anything (and without loading a model). Me
 
 ---
 
-## 4. Keep your own speaker colors out of git
-
-**Why:** `data/characters.json` is tracked in git (it ships example colors), but the pipeline adds every
-new speaker from your episodes to it. After processing anything, `git status` shows it modified, and it's
-easy to commit your own shows' characters by accident.
-
-**Where:** `_ensure_colors()` and `palette()` in `kikitori/speakers.py`. `data/voices/` is already
-git-ignored for the same reason.
-
-**Done when:** new colors go to a git-ignored file (for example `data/characters.local.json`, or
-`~/.config/kikitori/`), merged over the shipped examples when reading. Existing installs keep their colors.
-Extend `tests/test_speakers.py`.
-
-**Size:** small–medium · Python
-
----
-
-## 5. Compound words split with the wrong reading (日本語 → にっぽん + ご)
+## 4. Compound words split with the wrong reading (日本語 → にっぽん + ご)
 
 **Why:** UniDic splits some everyday compounds into parts, and the parts can get a reading that's wrong in
 context. 日本語 shows as 日本 (にっぽん) + 語 (ご), and the dictionary pop-up shows two words instead of
@@ -89,7 +72,7 @@ before and after, and check that nothing else changed for the worse.
 
 ---
 
-## 6. Map Jellyfin's file paths to this Mac's
+## 5. Map Jellyfin's file paths to this Mac's
 
 **Why:** Kikitori opens episode files at the path Jellyfin reports. When Jellyfin runs on a NAS or in Docker,
 that path (`/data/anime/Show/…`) doesn't exist on the Mac, even if the same files are mounted at
@@ -106,7 +89,7 @@ path is used. Optionally, add a field on the Settings page. Test with the `fake_
 
 ---
 
-## 7. Check that the Mac app still compiles, in CI
+## 6. Check that the Mac app still compiles, in CI
 
 **Why:** CI runs the Python tests, but nothing checks `app/main.swift`, so a typo there would only show up
 when someone runs `app/build.sh`.
@@ -121,7 +104,7 @@ it or touching the Dock.
 
 ---
 
-## 8. A browser smoke test for the player
+## 7. A browser smoke test for the player
 
 **Why:** `web/player.js` (karaoke highlighting, the word pop-up, keyboard shortcuts) has no tests. The pieces
 are already there: `tools/make_demo.py` makes an episode, the server can run on any port, and Playwright

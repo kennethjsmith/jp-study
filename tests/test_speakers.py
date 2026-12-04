@@ -54,6 +54,31 @@ def test_colors_are_assigned_once_and_kept(isolated):
     assert speakers.palette("Other Show") == {}
 
 
+def test_new_colors_go_to_your_own_file_not_the_tracked_examples(isolated):
+    examples = {"Test Show": {"Hana": "#ff6b6b", "Narrator": "#d8dee9"}, "Other Show": {"Kai": "#7fd4ff"}}
+    speakers.CHARS.write_text(json.dumps(examples))
+    before = speakers.CHARS.read_text()
+    speakers._ensure_colors("Test Show", {"Hana", "Riku"})
+    assert speakers.CHARS.read_text() == before                      # the file in git never changes
+    mine = json.loads(speakers.MY_CHARS.read_text())
+    assert mine == {"Test Show": {"Riku": mine["Test Show"]["Riku"]}}  # only the new speaker
+    assert mine["Test Show"]["Riku"] not in examples["Test Show"].values()
+    assert speakers.palette("Test Show") == {**examples["Test Show"], **mine["Test Show"]}
+    assert speakers.palette("Other Show") == examples["Other Show"]
+
+
+def test_your_colors_win_over_the_examples(isolated):
+    speakers.CHARS.write_text(json.dumps({"Test Show": {"Hana": "#ff6b6b"}}))
+    speakers.MY_CHARS.write_text(json.dumps({"Test Show": {"Hana": "#123456"}}))
+    assert speakers.palette("Test Show") == {"Hana": "#123456"}
+
+
+def test_nothing_is_written_when_every_speaker_has_a_color(isolated):
+    speakers.CHARS.write_text(json.dumps({"Test Show": {"Hana": "#ff6b6b"}}))
+    speakers._ensure_colors("Test Show", {"Hana"})
+    assert not speakers.MY_CHARS.exists()
+
+
 def test_assign_learns_voices_from_tags_and_matches_the_rest(isolated, monkeypatch, tmp_path):
     hana, riku = unit(1, 0, 0), unit(0, 1, 0)
     lines = [line(i, i + 1) for i in range(9)]

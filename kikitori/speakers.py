@@ -13,7 +13,8 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 VOICES = ROOT / "data" / "voices"
-CHARS = ROOT / "data" / "characters.json"
+CHARS = ROOT / "data" / "characters.json"           # example colors, in git: read, never written
+MY_CHARS = ROOT / "data" / "characters.local.json"  # colors for your own shows' speakers (git-ignored), over CHARS
 
 # Readable on video, distinct from each other; assigned in order to new characters.
 PALETTE = ["#ff6b6b", "#ffb347", "#ff8fc8", "#7fd4ff", "#a6e36b", "#c9a0ff", "#ffe066", "#5ce1c6",
@@ -149,19 +150,32 @@ def assign(lines, cc, vocals: Path, wd: Path, show: str, english=None, episode="
     _ensure_colors(show, {l["spk"] for l in lines if l.get("spk")})
 
 
+def _read(path) -> dict:
+    try:
+        return json.load(open(path, encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
 def _ensure_colors(show, names):
-    data = json.load(open(CHARS)) if CHARS.exists() else {}
-    colors = data.setdefault(show, {})
+    """Give speakers without a color one, saved in MY_CHARS so the tracked example file never changes."""
+    colors = palette(show)
+    mine = _read(MY_CHARS)
+    added = False
     for n in sorted(names):
         if n not in colors:
             used = set(colors.values())
             colors[n] = FIXED.get(n) or next((c for c in PALETTE if c not in used), PALETTE[len(colors) % len(PALETTE)])
-    json.dump(data, open(CHARS, "w"), indent=2)
+            mine.setdefault(show, {})[n] = colors[n]
+            added = True
+    if added:
+        MY_CHARS.parent.mkdir(parents=True, exist_ok=True)
+        json.dump(mine, open(MY_CHARS, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
 
 
 def palette(show):
-    data = json.load(open(CHARS)) if CHARS.exists() else {}
-    return data.get(show, {})
+    """A show's speaker colors: the examples in CHARS, with yours from MY_CHARS on top."""
+    return {**_read(CHARS).get(show, {}), **_read(MY_CHARS).get(show, {})}
 
 
 def evaluate(lines, cc, vocals, wd, show, english):

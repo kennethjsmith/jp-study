@@ -113,8 +113,9 @@ web/                 the UI: plain HTML/CSS/JS, no build step
 app/                 the Mac app: main.swift (a WKWebView window) and build.sh
 bin/                 kikitori (start + open), kikitori-add (process files from the command line)
 tools/               get-dictionary.sh, make_demo.py, check_timing.py, shoot.py
-data/                names.json (character names per show), characters.json (speaker colors),
-                     grammar.json (hand-written notes); downloaded/learned files here are git-ignored
+data/                names.json (character names per show), characters.json (example speaker colors),
+                     grammar.json (hand-written notes); downloaded/learned files here are git-ignored,
+                     including characters.local.json (colors the pipeline gives your shows' speakers)
 tests/               pytest suite (see above)
 ```
 
@@ -179,7 +180,7 @@ A few ideas run through the whole pipeline:
   "id": "kikitori-demo-s01e01", "show": "Kikitori Demo", "title": "Coffee First", "season": 1, "episode": 1,
   "video": "~/Movies/Kikitori/Kikitori Demo/kikitori-demo-s01e01.mp4", "source": "/path/to/the.mkv",
   "jellyfin_id": null,
-  "speakers": {"Hana": "#ff6b6b", "Riku": "#ffb347"},          // colors from data/characters.json
+  "speakers": {"Hana": "#ff6b6b", "Riku": "#ffb347"},          // data/characters.json + characters.local.json
   "english": [{"start": 4.82, "end": 8.06, "text": "I'm going to study Japanese at the library.", "style": "Default"}],
   "lines": [{
     "start": 4.734, "end": 7.208, "text": "図書館で日本語を勉強するつもりだよ",
@@ -225,9 +226,9 @@ All routes answer only requests from the app's own pages (the `Host` and `Origin
   characters. No formatter is enforced.
 - Write UI text and docs in plain, friendly words. Learners use this, not engineers.
 - Keep personal details out of commits: no media file names, home paths, server addresses or keys.
-  `data/voices/` and everything generated is git-ignored. `data/characters.json` is in git and the pipeline
-  adds new speakers to it, so don't commit your own shows' colors by accident (see
-  [first issues](docs/first-issues.md)).
+  `data/voices/`, `data/songs/`, `data/characters.local.json` (your speaker colors) and everything
+  generated are git-ignored. `data/names.json` is in git: add a show's names there only if you mean to share
+  them.
 
 ## Pull requests
 
