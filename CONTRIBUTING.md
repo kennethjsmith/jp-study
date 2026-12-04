@@ -60,11 +60,13 @@ they need a Japanese voice installed (see the README's demo step).
 What the test setup does for you (`tests/conftest.py`):
 
 - **Your data is never touched.** Every test gets throwaway folders for the settings in
-  `~/.config/kikitori`, the queue, progress, study tracks, voice bank and speaker colors.
+  `~/.config/kikitori`, the queue, progress, study tracks, voice bank, songs, speaker colors and logs.
+  If you add a module-level path into `data/`, `work/`, `library/` or `logs/`, `tests/test_sandbox.py`
+  fails until `isolated` in `conftest.py` redirects it too.
 - **The dictionary is a tiny stand-in.** `tests/fixtures/jmdict-mini.json` has a few hand-written entries
   in JMdict's format, so tests don't need the 110 MB download. Add an entry there if your test needs a word.
-- **LM Studio is never called.** `correct._ask` raises if anything tries; stub it with `monkeypatch`, as
-  in `tests/test_correct.py`.
+- **LM Studio is never called.** `correct._ask` and `songs._chat` raise if anything tries; stub them with
+  `monkeypatch`, as in `tests/test_correct.py`.
 - **A fake Jellyfin** (`fake_jellyfin` fixture) answers the handful of API calls Kikitori makes, so the
   library, queue, settings and watched-sync code is tested without a server.
 - **Helpers:** `chars("テキスト", start)` makes per-character timings like the Whisper stage produces,
@@ -98,6 +100,7 @@ kikitori/            Python package (no framework; standard library HTTP server)
   correct.py           LLM fixes for mishearings via LM Studio's OpenAI-style API; retime() carries timings over
   nlp.py               Japanese text -> study words: fugashi/UniDic tokens, furigana, romaji, JMdict, grammar notes
   align.py             MMS forced alignment (word timing) and ctc_nll(), the "does this text fit the audio" score
+  songs.py             openings/endings: found by their audio, lyrics worked out once per show   (python -m kikitori.songs)
   speakers.py          speaker colors: CC-tagged lines as voice samples, ECAPA voice matching for the rest
   server.py            local web server: study tracks, video with Range requests, progress, Jellyfin proxy, queue API
   jellyfin.py          small read-mostly Jellyfin client (settings in ~/.config/kikitori/jellyfin.json)
@@ -135,12 +138,23 @@ episode.mkv
   4. Correct     lines with no subtitle match: LM Studio suggests fixes,          → corrections.json
                  each one checked against the audio (skipped without LM Studio)
   5. Words       nlp.py: tokens, readings, furigana, romaji, JMdict, grammar notes
-  6. Timing      align.py: MMS forced alignment of each line's romanized reading  (falls back to Whisper's times)
-  7. Speakers    speakers.py: CC-tagged lines → voice bank (data/voices/<show>.json) → match the rest  → embeddings.npz
-  8. Video       remux (no re-encode) to MP4 with the Japanese audio            → <video_cache>/<show>/<id>.mp4
+  6. Songs       songs.py: openings/endings found by audio fingerprint, their     → data/songs/<show>/
+                 lyrics worked out once per show and put in every episode
+  7. Timing      align.py: MMS forced alignment of each line's romanized reading  (falls back to Whisper's times)
+  8. Speakers    speakers.py: CC-tagged lines → voice bank (data/voices/<show>.json) → match the rest  → embeddings.npz
+  9. Video       remux (no re-encode) to MP4 with the Japanese audio            → <video_cache>/<show>/<id>.mp4
   │
   └─ library/<episode-id>.json   (served by server.py, played by web/player.js)
 ```
+
+**Songs** are the odd stage out, because they're shared across episodes. An opening or ending is the same
+recording every episode, often without subtitles, so speech recognition on singing would give different
+lyrics each time. `songs.py` finds each song by a log-mel fingerprint (a new song is a long stretch of
+audio two episodes of a show share, minus subtitled dialogue such as recaps). It lines up the takes from
+every episode it has heard the song in, lets the local LLM settle each line's words when LM Studio is on,
+translates the lyrics once, and puts the same timed lyrics into every episode, updating the ones already
+made. Songs are stored in `data/songs/<show>/` (git-ignored); the docstring at the top of `songs.py`
+covers editing a song by hand and `python -m kikitori.songs scan|apply|list`.
 
 A few ideas run through the whole pipeline:
 

@@ -210,6 +210,7 @@ shows where its line came from.
 | Intermediate files per episode (audio, transcripts, reports) | `work/<episode-id>/` | no |
 | Watch progress, queue | `data/progress.json`, `data/queue.json` | no |
 | Voice samples learned from your episodes | `data/voices/` | no |
+| Opening/ending lyrics learned from your episodes | `data/songs/` | no |
 | Speaker colors, character names, grammar notes | `data/characters.json`, `data/names.json`, `data/grammar.json` | yes |
 | Logs | `logs/server.log`, `logs/queue.log` | no |
 
@@ -232,6 +233,10 @@ PyTorch's servers) the first time they're needed.
   so it picks up where it stopped.
 - **"video drive not connected"**: the MP4 lives in your `video_cache` folder, and that drive isn't
   mounted.
+- **Wrong song lyrics**: openings and endings get the same lyrics in every episode, from
+  `data/songs/<show>/`. Fix a line's `text` or `english` there, set `"locked": true` so new episodes don't
+  change it back, then run `uv run python -m kikitori.songs apply "<show>"` to update every episode. For
+  episodes made before songs were added: `uv run python -m kikitori.songs scan "<show>"`.
 - **Wrong words or timing**: see *Checking quality* in [CONTRIBUTING.md](CONTRIBUTING.md). Rerun one stage
   with `--redo`, e.g. `uv run python -m kikitori.pipeline --redo whisper "/path/to/file.mkv"`.
 
